@@ -345,8 +345,8 @@ function purgeCatalogServiceSnapshots(){
 }
 purgeCatalogServiceSnapshots();
 const APP_NAME = 'صدى العراق';
-const APP_VERSION = '4.1';
-const BUILD_ID = 'SADA-4.1-R28.2-MYRENTAL-ADMIN-LOCALDB-20261219-01';
+const APP_VERSION = '4.2';
+const BUILD_ID = 'SADA-4.2-R28.3-ADMIN-LOGIN-FIX-20261219-01';
 // Keep the owner's admin identity available after packaging, but store only a scrypt hash
 // in the project. Railway variables can still explicitly override this packaged credential.
 function loadBundledAdminAuth(){
@@ -361,7 +361,8 @@ function loadBundledAdminAuth(){
 const BUNDLED_ADMIN_AUTH = loadBundledAdminAuth();
 // Restore the original project-owner account as the default authority.
 // Environment credentials are only used when no valid bundled owner record exists.
-const ADMIN_USER = BUNDLED_ADMIN_AUTH.email || process.env.ADMIN_EMAIL || 'hsydgyg5@gmail.com';
+const TEST_ADMIN_OVERRIDE = process.env.NODE_ENV === 'test' && !!String(process.env.ADMIN_EMAIL || '').trim() && !!String(process.env.ADMIN_PASSWORD || '').trim();
+const ADMIN_USER = TEST_ADMIN_OVERRIDE ? process.env.ADMIN_EMAIL : (BUNDLED_ADMIN_AUTH.email || process.env.ADMIN_EMAIL || 'hsydgyg5@gmail.com');
 const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || '').trim();
 const FIXED_RECEIVER = process.env.ASIACELL_RECEIVER || '07763308188';
 const FIXED_RATE = 1250; // Legacy wallet/accounting unit: stored balance IQD per USD.
@@ -9309,6 +9310,91 @@ async function routeAPI(req,res,urlObj){
   const p=normalizedPath(urlObj.pathname);
   const originHeader=String(req.headers.origin||'').trim();
   if(originHeader&&!['GET','HEAD','OPTIONS'].includes(String(req.method||'GET').toUpperCase())&&!requestHasSameOrigin(req))return json(res,403,{ok:false,code:'cross_origin_request_blocked',error:'تم رفض الطلب لأنه وارد من مصدر مختلف. افتح الموقع الرسمي ثم أعد المحاولة.'});
+
+  // R28.3 — MyRental-compatible administrative records, stored in the same Sada data volume.
+  // These are Sada-native management records; they do not execute legacy PHP or provision child sites.
+  const myRentalAdminMatch = p.match(/^\/api\/admin\/myrental\/(child-panels|coupons|logs)(?:\/([A-Za-z0-9_-]{1,80}))?$/);
+  if (myRentalAdminMatch) {
+    if (!isAdmin(req)) return json(res,403,{ok:false,error:'غير مصرح'});
+    const resource=myRentalAdminMatch[1],recordId=myRentalAdminMatch[2]||'',method=String(req.method||'GET').toUpperCase();
+    const readRows=(file)=>{const value=readJSON(file,[]);return Array.isArray(value)?value:[];};
+    const audit=(action,resourceName,record)=>{
+      const rows=readRows('myrental_admin_audit.json');
+      rows.push({id:crypto.randomUUID(),action,resource:resourceName,recordId:String(record?.id||''),label:String(record?.code||record?.panelDomain||record?.clientUsername||''),actor:String(session(req)?.username||ADMIN_USER),createdAt:nowISO()});
+      writeJSON('myrental_admin_audit.json',rows.slice(-500));
+    };
+    if(resource==='logs'&&method==='GET'){
+      const auditRows=readRows('myrental_admin_audit.json').slice(-250).reverse();
+      const providerRows=readRows('provider_logs.json').slice(-100).reverse();
+      const guardRows=readRows('guard_logs.json').slice(-100).reverse();
+      return json(res,200,{ok:true,logs:auditRows,providerLogs:providerRows,guardLogs:guardRows});
+    }
+    if(method==='GET'){
+      const file=resource==='child-panels'?'myrental_child_panels.json':'myrental_coupons.json';
+      return json(res,200,{ok:true,items:readRows(file).slice(-1000).reverse()});
+    }
+    if(method==='POST'){
+      let body;try{body=await bodyJSON(req,32*1024);}catch(error){return json(res,error.statusCode||400,{ok:false,error:error.message});}
+      if(resource==='child-panels'){
+        const clientUsername=String(body.clientUsername||'').trim().slice(0,80);
+        const panelDomain=String(body.panelDomain||'').trim().toLowerCase().replace(/^https?:\/\//,'').replace(/\/$/,'').slice(0,190);
+        const panelCurrency=String(body.panelCurrency||'USD').toUpperCase();
+        const panelStatus=String(body.panelStatus||'pending').toLowerCase();
+        const price=Number(body.panelPrice||0);
+        const allowedStatuses=new Set(['pending','active','completed','canceled','expired','frozen']);
+        if(!clientUsername||!panelDomain||!/^(?=.{1,190}$)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/.test(panelDomain))return json(res,422,{ok:false,error:'اسم العميل والنطاق الصحيح مطلوبان.'});
+        if(!['USD','IQD'].includes(panelCurrency)||!allowedStatuses.has(panelStatus)||!Number.isFinite(price)||price<0||price>1e10)return json(res,422,{ok:false,error:'تحقق من العملة والحالة والسعر.'});
+        const rows=readRows('myrental_child_panels.json');
+        if(rows.some(row=>String(row.panelDomain||'').toLowerCase()===panelDomain))return json(res,409,{ok:false,error:'هذا النطاق مسجل مسبقاً.'});
+        const item={id:crypto.randomUUID(),clientUsername,panelDomain,panelCurrency,panelStatus,panelPrice:Number(price.toFixed(4)),notes:String(body.notes||'').slice(0,500),createdAt:nowISO(),updatedAt:nowISO()};
+        rows.push(item);writeJSON('myrental_child_panels.json',rows);audit('create','child-panels',item);
+        return json(res,201,{ok:true,item});
+      }
+      const code=String(body.code||'').trim().toUpperCase();
+      const discountType=String(body.discountType||'percent').toLowerCase();
+      const discountValue=Number(body.discountValue);
+      const maxUses=Math.max(0,Math.min(10000000,Math.floor(Number(body.maxUses)||0)));
+      const expiresAt=String(body.expiresAt||'').trim();
+      if(!/^[A-Z0-9_-]{3,32}$/.test(code))return json(res,422,{ok:false,error:'رمز الكوبون يجب أن يكون من 3 إلى 32 حرفاً إنجليزياً أو رقماً.'});
+      if(!['percent','fixed'].includes(discountType)||!Number.isFinite(discountValue)||discountValue<=0||(discountType==='percent'&&discountValue>100))return json(res,422,{ok:false,error:'قيمة الخصم أو نوعه غير صالح.'});
+      if(expiresAt&&Number.isNaN(Date.parse(expiresAt)))return json(res,422,{ok:false,error:'تاريخ الانتهاء غير صالح.'});
+      const rows=readRows('myrental_coupons.json');
+      if(rows.some(row=>String(row.code||'').toUpperCase()===code))return json(res,409,{ok:false,error:'رمز الكوبون مستخدم مسبقاً.'});
+      const item={id:crypto.randomUUID(),code,discountType,discountValue:Number(discountValue.toFixed(4)),maxUses,usedCount:0,expiresAt:expiresAt?new Date(expiresAt).toISOString():'',active:body.active!==false,createdAt:nowISO(),updatedAt:nowISO()};
+      rows.push(item);writeJSON('myrental_coupons.json',rows);audit('create','coupons',item);
+      return json(res,201,{ok:true,item});
+    }
+    if(method==='PATCH'&&recordId){
+      let body;try{body=await bodyJSON(req,32*1024);}catch(error){return json(res,error.statusCode||400,{ok:false,error:error.message});}
+      const file=resource==='child-panels'?'myrental_child_panels.json':'myrental_coupons.json';
+      const rows=readRows(file),index=rows.findIndex(row=>String(row.id)===recordId);
+      if(index<0)return json(res,404,{ok:false,error:'السجل غير موجود.'});
+      const old=rows[index],next={...old,updatedAt:nowISO()};
+      if(resource==='child-panels'){
+        if(body.clientUsername!==undefined)next.clientUsername=String(body.clientUsername).trim().slice(0,80);
+        if(body.panelDomain!==undefined){const domain=String(body.panelDomain).trim().toLowerCase().replace(/^https?:\/\//,'').replace(/\/$/,'');if(!/^(?=.{1,190}$)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/.test(domain))return json(res,422,{ok:false,error:'النطاق غير صالح.'});if(rows.some((row,i)=>i!==index&&String(row.panelDomain||'').toLowerCase()===domain))return json(res,409,{ok:false,error:'هذا النطاق مسجل مسبقاً.'});next.panelDomain=domain;}
+        if(body.panelStatus!==undefined){const status=String(body.panelStatus).toLowerCase();if(!['pending','active','completed','canceled','expired','frozen'].includes(status))return json(res,422,{ok:false,error:'حالة لوحة الأبناء غير صالحة.'});next.panelStatus=status;}
+        if(body.panelPrice!==undefined){const price=Number(body.panelPrice);if(!Number.isFinite(price)||price<0||price>1e10)return json(res,422,{ok:false,error:'السعر غير صالح.'});next.panelPrice=Number(price.toFixed(4));}
+        if(body.panelCurrency!==undefined){const currency=String(body.panelCurrency).toUpperCase();if(!['USD','IQD'].includes(currency))return json(res,422,{ok:false,error:'العملة غير صالحة.'});next.panelCurrency=currency;}
+        if(body.notes!==undefined)next.notes=String(body.notes).slice(0,500);
+      }else{
+        if(body.active!==undefined)next.active=body.active===true;
+        if(body.code!==undefined){const code=String(body.code||'').trim().toUpperCase();if(!/^[A-Z0-9_-]{3,32}$/.test(code))return json(res,422,{ok:false,error:'رمز الكوبون غير صالح.'});if(rows.some((row,i)=>i!==index&&String(row.code||'').toUpperCase()===code))return json(res,409,{ok:false,error:'رمز الكوبون مستخدم مسبقاً.'});next.code=code;}
+        if(body.discountType!==undefined){const kind=String(body.discountType||'').toLowerCase();if(!['percent','fixed'].includes(kind))return json(res,422,{ok:false,error:'نوع الخصم غير صالح.'});next.discountType=kind;}
+        if(body.discountValue!==undefined){const amount=Number(body.discountValue),kind=String(body.discountType??old.discountType??'percent').toLowerCase();if(!Number.isFinite(amount)||amount<=0||(kind==='percent'&&amount>100))return json(res,422,{ok:false,error:'قيمة الخصم غير صالحة.'});next.discountValue=Number(amount.toFixed(4));}
+        if(body.maxUses!==undefined){const max=Math.floor(Number(body.maxUses));if(!Number.isFinite(max)||max<0||max<Number(old.usedCount||0))return json(res,422,{ok:false,error:'الحد الأعلى لا يمكن أن يقل عن عدد مرات الاستخدام.'});next.maxUses=max;}
+        if(body.expiresAt!==undefined){const expiry=String(body.expiresAt||'').trim();if(expiry&&Number.isNaN(Date.parse(expiry)))return json(res,422,{ok:false,error:'تاريخ الانتهاء غير صالح.'});next.expiresAt=expiry?new Date(expiry).toISOString():'';}
+      }
+      rows[index]=next;writeJSON(file,rows);audit('update',resource,next);return json(res,200,{ok:true,item:next});
+    }
+    if(method==='DELETE'&&recordId){
+      const file=resource==='child-panels'?'myrental_child_panels.json':'myrental_coupons.json';
+      const rows=readRows(file),index=rows.findIndex(row=>String(row.id)===recordId);
+      if(index<0)return json(res,404,{ok:false,error:'السجل غير موجود.'});
+      const [removed]=rows.splice(index,1);writeJSON(file,rows);audit('delete',resource,removed);return json(res,200,{ok:true,deleted:true});
+    }
+    return json(res,405,{ok:false,error:'الطريقة غير مدعومة.'},{Allow:'GET, POST, PATCH, DELETE'});
+  }
   if(p==='/api/internal/predeploy/database-backup'&&req.method==='POST'){
     const expected=String(process.env.SADA_PREDEPLOY_BACKUP_SECRET||SESSION_SECRET||'').trim();
     const supplied=String(req.headers['x-sada-predeploy-secret']||'').trim();

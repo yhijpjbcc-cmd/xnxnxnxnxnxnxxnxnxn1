@@ -185,7 +185,7 @@ async function startApp(env) {
     if (appChild.exitCode !== null) throw new Error('Application exited during startup:\n' + appLogs.slice(-6000));
     try {
       const health = await request('GET', '/healthz');
-      if (health.status === 200) return health.data;
+      if (health.status === 200 && health.data?.status === 'ready') return health.data;
     } catch {}
     await new Promise(r => setTimeout(r, 150));
   }

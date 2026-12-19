@@ -1,7 +1,7 @@
 {
   "appName": "صدى العراق",
-  "version": "4.1",
-  "buildId": "SADA-4.1-R28.2-MYRENTAL-ADMIN-LOCALDB-20261219-01",
+  "version": "4.2",
+  "buildId": "SADA-4.2-R28.3-ADMIN-LOGIN-FIX-20261219-01",
   "currency": "USD",
   "exchangeRate": 1250,
   "fixedRecharge": "AsiaCell: 5,000 IQD = 3 USD; wallet accounting unit remains 1 USD = 1,250 IQD",

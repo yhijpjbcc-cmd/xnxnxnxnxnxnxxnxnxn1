@@ -1,11 +1,11 @@
 {
-  "buildId": "SADA-4.1-R28.2-MYRENTAL-ADMIN-LOCALDB-20261219-01",
+  "buildId": "SADA-4.2-R28.3-ADMIN-LOGIN-FIX-20261219-01",
   "runtime": [
     ".env.example",
     ".node-version",
     "Procfile",
     "api-addon.js",
-    "assets/sada-myrental-admin.28.2.js",
+    "assets/sada-myrental-admin.28.3.js",
     "bundled-assets.json",
     "catalog-backup.js",
     "config.json",
@@ -23,7 +23,9 @@
     "server.js",
     "service-catalog-identity.js",
     "telegram-bot-polling.js",
-    "translation-providers.js"
+    "translation-providers.js",
+    "scripts/preflight.js",
+    "admin-auth.json"
   ],
   "documentation": [
     "BUILD_ID.txt",
@@ -53,7 +55,10 @@
     "README_AR.txt",
     "database/README_AR.md",
     "database/schema.json",
-    "version.txt"
+    "version.txt",
+    "R28.3_FIXES_AR.md",
+    "R28.3_TEST_RESULTS_AR.md",
+    "R28.3_RAILWAY_DEPLOY_AR.md"
   ],
   "retainedTests": [
     "tests/database-backup-restore-regression.js",
@@ -84,10 +89,11 @@
     "tests/r2718-menu-captcha-performance-import-regression.js",
     "tests/r2719-full-user-ui-performance-regression.js",
     "tests/r2720-smart-session-order-metrics-regression.js",
-    "tests/r2721-database-hotpath-regression.js"
+    "tests/r2721-database-hotpath-regression.js",
+    "tests/r283-myrental-admin-regression.js"
   ],
   "excluded": "Secrets, environment files, live SQLite databases, node_modules, runtime data and temporary files are not included in the deployable ZIP.",
-  "fileCount": 90,
-  "changeSummary": "R28.2 makes Firebase optional by default so the app shell, registration, login, and admin can start using the embedded SQLite database; keeps 30-day signed sessions with a stable SESSION_SECRET; adds an integrated MyRental admin navigation hub that routes existing capabilities to Sada modules and clearly marks PHP-only functions not ported; provides a native empty Sada SQLite backup archive for the existing admin restore screen.",
-  "version": "4.1"
+  "fileCount": 5,
+  "changeSummary": "R28.3 keeps the owner admin email and supplied password unchanged using a salted scrypt hash in admin-auth.json; fixes the Railway build preflight by moving its checks into scripts/preflight.js; expands the MyRental administration hub, adds admin-only local CRUD for child-panel records and coupon definitions, and adds audit/provider/guard log viewing. Coupon checkout redemption and automatic child-site provisioning are not implemented.",
+  "version": "4.2"
 }
