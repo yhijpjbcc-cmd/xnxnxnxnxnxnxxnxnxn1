@@ -512,6 +512,39 @@ function createLocalRtdb(options = {}) {
     if (!p) return Number(db.prepare('SELECT COUNT(*) AS n FROM rtdb_nodes').get()?.n || 0);
     return Number(countSubtreeStmt.get(p, p + '/', p + '0')?.n || 0);
   }
+  function countAtDepth(pathname, relativeDepth = 1) {
+    const p = normalizePath(pathname);
+    const depth = Math.floor(Number(relativeDepth));
+    if (!p || !Number.isInteger(depth) || depth < 1 || depth > 12) return 0;
+    const prefix = p + '/';
+    const absoluteSegments = p.split('/').length + depth;
+    const slashCount = absoluteSegments - 1;
+    const row = db.prepare(`
+      SELECT COUNT(*) AS n FROM rtdb_nodes
+      WHERE path>=? AND path<?
+        AND (length(path)-length(replace(path,'/','')))=?
+    `).get(prefix, p + '0', slashCount);
+    return Number(row?.n || 0);
+  }
+  function countPathGlob(pattern, exactSegments = 0) {
+    const glob = String(pattern || '').trim();
+    if (!glob || glob.startsWith('/') || glob.includes('..') || /[\\\u0000-\u001f\u007f]/.test(glob)) return 0;
+    const wildcardPositions = ['*', '?', '['].map(char => glob.indexOf(char)).filter(index => index >= 0);
+    const wildcardAt = wildcardPositions.length ? Math.min(...wildcardPositions) : -1;
+    const literalPrefix = wildcardAt < 0 ? glob : glob.slice(0, wildcardAt);
+    const slashAt = literalPrefix.lastIndexOf('/');
+    const prefix = slashAt >= 0 ? literalPrefix.slice(0, slashAt + 1) : '';
+    const depth = Math.floor(Number(exactSegments) || 0);
+    const depthClause = Number.isInteger(depth) && depth > 0 && depth <= 16 ? " AND (length(path)-length(replace(path,'/','')))=?" : '';
+    if (!prefix) return Number(db.prepare('SELECT COUNT(*) AS n FROM rtdb_nodes WHERE path GLOB ?' + depthClause).get(...(depthClause ? [glob, depth - 1] : [glob]))?.n || 0);
+    return Number(db.prepare('SELECT COUNT(*) AS n FROM rtdb_nodes WHERE path>=? AND path<? AND path GLOB ?' + depthClause).get(...(depthClause ? [prefix, prefix.slice(0, -1) + '0', glob, depth - 1] : [prefix, prefix.slice(0, -1) + '0', glob]))?.n || 0);
+  }
+  function hasData() {
+    // Recovery-mode detection only needs to know whether at least one durable node
+    // exists. COUNT(*) scans the entire database and becomes extremely expensive
+    // for large user/order archives during every process start.
+    return !!db.prepare('SELECT 1 AS found FROM rtdb_nodes LIMIT 1').get();
+  }
   function status() {
     const count = Number(db.prepare('SELECT COUNT(*) AS n FROM rtdb_nodes').get()?.n || 0);
     const top = db.prepare("SELECT path,kind FROM rtdb_nodes WHERE instr(path,'/')=0 AND path<>'' ORDER BY path").all();
@@ -531,7 +564,7 @@ function createLocalRtdb(options = {}) {
   }
   function revision(pathname) { return pathname === undefined ? getRevision() : getRootRevision(pathname); }
   function close() { try { db.close(); } catch {} }
-  return { filename, get, set, patch, remove, transaction: runTransaction, compareAndSet, mirrorWrite, mirrorCompareAndSet, query, readCollectionRecords, importRoot, exportRoot, countChildren, countNodes, status, revision, backupTo, close, _db: db };
+  return { filename, get, set, patch, remove, transaction: runTransaction, compareAndSet, mirrorWrite, mirrorCompareAndSet, query, readCollectionRecords, importRoot, exportRoot, countChildren, countNodes, countAtDepth, countPathGlob, hasData, status, revision, backupTo, close, _db: db };
 }
 
 module.exports = { createLocalRtdb, normalizePath };

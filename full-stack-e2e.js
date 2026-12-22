@@ -107,11 +107,11 @@ async function listen(server) {
 async function freePort() {
   const s = http.createServer(); const p = await listen(s); await new Promise(r => s.close(r)); return p;
 }
-function request(method, pathname, body, cookie = '', port = appPort) {
+function request(method, pathname, body, cookie = '', port = appPort, remoteIp = '203.0.113.101') {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
     const req = http.request({ hostname: '127.0.0.1', port, method, path: pathname, headers: {
-      'X-Forwarded-For': '203.0.113.101', 'X-Forwarded-Proto': 'https',
+      'X-Forwarded-For': remoteIp, 'X-Forwarded-Proto': 'https',
       ...(cookie ? { Cookie: cookie } : {}),
       ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': String(payload.length) } : {})
     } }, res => {
@@ -185,7 +185,7 @@ async function startApp(env) {
     if (appChild.exitCode !== null) throw new Error('Application exited during startup:\n' + appLogs.slice(-6000));
     try {
       const health = await request('GET', '/healthz');
-      if (health.status === 200 && health.data?.status === 'ready') return health.data;
+      if (health.status === 200 && health.data?.status === 'ready' && health.data?.databaseReady === true) return health.data;
     } catch {}
     await new Promise(r => setTimeout(r, 150));
   }
@@ -226,12 +226,13 @@ async function main() {
   const syntheticServices = Object.fromEntries(Array.from({ length: 3681 }, (_, index) => {
     const key = index === 0 ? 'svc_4111' : `svc_${5000 + index}`;
     const providerServiceId = index === 0 ? '909' : String(10000 + index);
-    return [key, { key, fbKey: key, name: index === 0 ? 'خدمة اختبار انستغرام' : `خدمة اختبار ${index + 1}`, providerName: 'مزود E2E', providerId: 'provider_1', providerServiceId, smmpartyId: providerServiceId, serviceId: providerServiceId, siteServiceId: String(4111 + index), internalServiceId: String(4111 + index), app: 'Instagram', apps: ['Instagram'], platform: 'Instagram', platforms: ['Instagram'], servicePlatform: 'Instagram', groups: ['قسم انستغرام'], categories: ['قسم انستغرام'], category: 'قسم انستغرام', price: 187.5, sellingUsd: 0.15, rateUsd: 0.15, rate: 0.15, sellingPriceUsd: 0.15, providerRateUsd: 0.1, basePrice: 125, min: 100, max: 10000, active: true, enabled: true, providerAvailable: true, availabilityStatus: 'available', refill: true, cancel: true, description: `وصف اختباري محفوظ ${index + 1}` }];
+    return [key, { key, fbKey: key, name: index === 0 ? 'خدمة اختبار انستغرام' : `خدمة اختبار ${index + 1}`, providerName: 'مزود E2E', providerId: 'provider_1', providerServiceId, smmpartyId: providerServiceId, serviceId: providerServiceId, siteServiceId: String(14111 + index), internalServiceId: String(14111 + index), app: 'Instagram', apps: ['Instagram'], platform: 'Instagram', platforms: ['Instagram'], servicePlatform: 'Instagram', groups: ['قسم انستغرام'], categories: ['قسم انستغرام'], category: 'قسم انستغرام', price: 187.5, sellingUsd: 0.15, rateUsd: 0.15, rate: 0.15, sellingPriceUsd: 0.15, providerRateUsd: 0.1, basePrice: 125, min: 100, max: 10000, active: true, enabled: true, providerAvailable: true, availabilityStatus: 'available', refill: true, cancel: true, description: `وصف اختباري محفوظ ${index + 1}` }];
   }));
   const syntheticServiceKeys = Object.keys(syntheticServices);
   database.importRoot({
     users: {
-      sampleuser: { username: 'sampleuser', name: 'مستخدم اختباري', email: 'sampleuser@example.com', balance: 10000, totalOrders: 0, totalSpent: 0, passwordHash: hashPassword(USER_PASSWORD), role: 'user', joined: new Date().toISOString() }
+      sampleuser: { username: 'sampleuser', name: 'مستخدم اختباري', email: 'sampleuser@example.com', balance: 10000, totalOrders: 0, totalSpent: 0, passwordHash: hashPassword(USER_PASSWORD), role: 'user', joined: new Date().toISOString() },
+      raceuser: { username: 'raceuser', name: 'مستخدم اختبار التزامن', email: 'raceuser@example.com', balance: 187.5, totalOrders: 0, totalSpent: 0, passwordHash: hashPassword(USER_PASSWORD), role: 'user', joined: new Date().toISOString() }
     },
     orders: {}, payments: {}, balanceLedger: {}, discountLedger: {}, refunds: {},
     services: syntheticServices,
@@ -253,6 +254,9 @@ async function main() {
     statsState: { resetAt: null }
   }, { replace: false });
   database.close();
+  // Production owner login must keep working from the existing persistent settings hash
+  // without requiring new Railway ADMIN_EMAIL/ADMIN_PASSWORD variables.
+  fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ adminPasswordHash: hashPassword(ADMIN_PASSWORD) }, null, 2));
 
   const privateKey = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
   const serviceAccount = { type: 'service_account', project_id: 'demo', client_email: 'e2e-admin@demo.iam.gserviceaccount.com', private_key: privateKey, token_uri: 'https://oauth2.googleapis.com/token' };
@@ -268,13 +272,14 @@ async function main() {
     SADA_DATABASE_MODE: 'local-primary',
     SADA_ENCRYPTION_KEY: ENCRYPTION_KEY,
     SESSION_SECRET: 'sada-e2e-session-signing-key-fixed-for-restart-2026-12',
-    ADMIN_EMAIL, ADMIN_PASSWORD,
     SADA_DATABASE_BOT_TOKEN: TELEGRAM_TOKEN,
     TELEGRAM_API_BASE: `http://127.0.0.1:${telegramPort}`,
     SADA_DISABLE_TELEGRAM_POLLING: '1',
     FAKE_FIREBASE_PORT: String(firebasePort),
     SADA_ALLOW_OLDER_NODE_FOR_TESTS: '1'
   };
+
+  delete env.ADMIN_EMAIL; delete env.ADMIN_PASSWORD; delete env.ADMIN_PASSWORD_HASH;
 
   const results = [];
   const failures = [];
@@ -328,7 +333,7 @@ async function main() {
     results.push('Provider: balance, connection diagnostics and live catalog preview through fake SMM API');
 
     const order = await request('POST', '/api/order/create', {
-      providerId: 'provider_1', siteServiceId: '4111', providerServiceId: '909', firebaseServiceKey: 'svc_4111',
+      providerId: 'provider_1', siteServiceId: '14111', providerServiceId: '909', firebaseServiceKey: 'svc_4111',
       link: 'https://instagram.com/e2e-target', quantity: 1000, localId: 'e2e_order_0001', expectedSellingUsd: 0.15
     }, userCookie);
     const userAfterOrder = getAt(firebaseRoot, ['users', 'sampleuser']);
@@ -338,15 +343,57 @@ async function main() {
       assert.equal(order.data.providerOrderId, 'MOCK-PROVIDER-ORDER-778899');
       assert.equal(Number(userAfterOrder.balance), 9812.5, 'customer balance must be debited by 250 IQD');
       assert.ok(orderRows.some(o => o && (o.id === order.data.siteOrderId || o.localId === 'e2e_order_0001')), 'accepted order must sync to Firebase');
-      results.push('Order flow PASS: authenticated customer order -> fake provider -> wallet debit and order sync');
+      const accountSummary = await request('GET', '/api/user/summary', undefined, userCookie);
+      assert.equal(accountSummary.status, 200, JSON.stringify(accountSummary.data));
+      assert.equal(Number(accountSummary.data.balanceIQD), 9812.5, 'user summary must read the authoritative post-order wallet balance');
+      assert.ok(Number(accountSummary.data.orders) >= 1, 'user summary must include the newly persisted order');
+      assert.ok(Number(accountSummary.data.spentIQD) >= 187.5, 'user summary must calculate spending from the indexed owner order rows');
+      const earnRequests = await request('GET', '/api/earn/requests', undefined, userCookie);
+      assert.equal(earnRequests.status, 200, JSON.stringify(earnRequests.data));
+      assert.equal(earnRequests.data.maxRewardUSD, 50);
+      const userRefunds = await request('GET', '/api/user/refunds', undefined, userCookie);
+      assert.equal(userRefunds.status, 200, JSON.stringify(userRefunds.data));
+      assert.equal(Number(userRefunds.data.balanceIQD), 9812.5);
+      results.push('Order/account flow PASS: user summary, refunds and earn requests use owner-scoped indexed data and preserve wallet total');
     } else {
       assert.equal(order.status, 409, JSON.stringify(order.data));
       assert.equal(Number(userAfterOrder.balance), 10000, 'failed order must not debit balance');
       assert.equal(orderRows.length, 0, 'failed order must not create a partial order');
-      failures.push('PAID ORDER BLOCKED: route returned ' + order.status + ' ' + JSON.stringify(order.data) + '; SQLite local multi-location patch rejects Firebase-style slash-path keys during price-guard repricing. No balance was debited.');
-      results.push('Safety PASS / Business-flow FAIL: invalidly rejected order without charging customer (found multi-location PATCH compatibility defect)');
+      failures.push('PAID ORDER BLOCKED: route returned ' + order.status + ' ' + JSON.stringify(order.data) + '; local Firebase-compatible storage path did not complete the normal paid order. No balance was debited.');
+      results.push('Safety PASS / Business-flow FAIL: paid order safely blocked without charging customer');
     }
     assert.ok(providerCalls.some(c => c.action === 'services'), 'fake provider catalog should have been called');
+
+    // Financial concurrency guard: 19 simultaneous checkouts share a wallet
+    // with enough funds for exactly one order. Exactly one may reach provider ADD.
+    const raceCookie = await captchaLogin('raceuser', USER_PASSWORD);
+    const raceBodies = Array.from({ length: 19 }, (_, index) => ({
+      providerId: 'provider_1', siteServiceId: '14111', providerServiceId: '909', firebaseServiceKey: 'svc_4111',
+      link: 'https://instagram.com/race-target-' + String(index + 1), quantity: 1000,
+      localId: 'race_order_' + String(index + 1).padStart(4, '0'), expectedSellingUsd: 0.15
+    }));
+    const addCallsBeforeRace = providerCalls.filter(c => c.action === 'add').length;
+    const raceResponses = await Promise.all(raceBodies.map(body => request('POST', '/api/order/create', body, raceCookie, appPort, '203.0.113.102')));
+    const raceAccepted = raceResponses.filter(r => r.status === 200 && r.data?.ok === true);
+    const raceInsufficient = raceResponses.filter(r => r.status === 402);
+    const raceRateLimited = raceResponses.filter(r => r.status === 429);
+    const raceUserAfter = getAt(firebaseRoot, ['users', 'raceuser']);
+    const raceOrderRows = (firebaseRoot.orders && typeof firebaseRoot.orders === 'object' ? Object.values(firebaseRoot.orders) : []).filter(o => o && (o.user === 'raceuser' || o.username === 'raceuser'));
+    const addCallsAfterRace = providerCalls.filter(c => c.action === 'add').length;
+    assert.equal(raceAccepted.length, 1, 'exactly one of 19 concurrent orders may debit a one-order wallet');
+    assert.equal(raceInsufficient.length, 18, 'the other 18 requests must be rejected for insufficient wallet balance');
+    assert.equal(raceRateLimited.length, 0, 'the dedicated test IP must not be rate-limited below the configured threshold');
+    assert.equal(Number(raceUserAfter.balance), 0, 'one successful charge must consume the exact available wallet balance');
+    assert.equal(raceOrderRows.length, 1, 'exactly one durable provider-backed order must exist for raceuser');
+    assert.equal(addCallsAfterRace - addCallsBeforeRace, 1, 'only one provider ADD may be issued under wallet contention');
+    const acceptedIndex = raceResponses.findIndex(r => r.status === 200 && r.data?.ok === true);
+    const beforeRetryAddCount = addCallsAfterRace;
+    const duplicateRetry = await request('POST', '/api/order/create', raceBodies[acceptedIndex], raceCookie, appPort, '203.0.113.102');
+    assert.equal(duplicateRetry.status, 200, JSON.stringify(duplicateRetry.data));
+    assert.equal(duplicateRetry.data.idempotent, true, 'retry with same idempotency key must return the saved order');
+    assert.equal(Number(getAt(firebaseRoot, ['users', 'raceuser']).balance), 0, 'idempotent retry must not debit the wallet twice');
+    assert.equal(providerCalls.filter(c => c.action === 'add').length, beforeRetryAddCount, 'idempotent retry must not call provider ADD again');
+    results.push('Financial concurrency PASS: 19 simultaneous orders against one-order wallet -> 1 accepted, 18 insufficient-balance rejections, exact zero balance, one provider ADD, and duplicate-key retry did not debit or re-send');
 
     const settingBefore = await request('POST', '/api/admin/maintenance', { enabled: true, title: 'E2E', message: 'فحص عام مؤقت' }, adminCookie);
     assert.equal(settingBefore.status, 200, JSON.stringify(settingBefore.data));
@@ -361,6 +408,9 @@ async function main() {
     const botStatus = await request('GET', '/api/admin/database/status', undefined, adminCookie);
     assert.equal(botStatus.status, 200, JSON.stringify(botStatus.data));
     assert.equal(botStatus.data.telegramBackup?.configured, true);
+    assert.ok(Number(botStatus.data.databaseSummary?.users) >= 2, 'database status summary must count user scalar records without loading full user profiles');
+    assert.ok(Number(botStatus.data.databaseSummary?.orders) >= 2, 'database status summary must count order rows without loading full order payloads');
+    assert.equal(botStatus.data.databaseSummary?.databaseNodeCountExact, false, 'admin summary must explicitly avoid an expensive whole-database node scan');
     const backup = await request('POST', '/api/admin/database/backup', {}, adminCookie);
     assert.equal(backup.status, 200, JSON.stringify(backup.data));
     assert.equal(backup.data.backup?.ok, true);
@@ -382,7 +432,7 @@ async function main() {
       results.push('Full catalog purge did not complete; data was not assumed deleted');
     }
     assert.equal(firebaseRoot.users.sampleuser.balance, order?.status===200?9812.5:10000, 'wallet must remain untouched by catalog purge');
-    assert.equal(Object.keys(firebaseRoot.orders || {}).length, order?.status===200?1:0, 'order count should reflect the confirmed paid-order result');
+    assert.equal(Object.keys(firebaseRoot.orders || {}).length, (order?.status===200?1:0)+1, 'order count should preserve the original accepted order and the single concurrent accepted order');
     assert.ok(telegramCalls.filter(c => c.path.endsWith('/sendDocument')).length >= 1, 'the standalone Telegram backup endpoint should still work');
 
     // Stop the server, delete only the local SQLite hot cache, and restart from fake Firebase.
@@ -401,7 +451,7 @@ async function main() {
     assert.equal(restoredUsers.data.data.sampleuser.balance, order?.status===200?9812.5:10000);
     const restoredOrders = await request('GET', '/api/local-db?path=orders', undefined, adminCookie);
     assert.equal(restoredOrders.status, 200, JSON.stringify(restoredOrders.data));
-    assert.equal(Object.keys(restoredOrders.data.data || {}).length, order?.status===200?1:0);
+    assert.equal(Object.keys(restoredOrders.data.data || {}).length, (order?.status===200?1:0)+1);
     const restoredSections = await request('GET', '/api/admin/catalog/sections?platform=Instagram', undefined, adminCookie);
     assert.equal(restoredSections.status, 200, JSON.stringify(restoredSections.data));
     if (purge?.status === 200) assert.equal(restoredSections.data.sections.length, 0, 'all category definitions must remain deleted after cloud rehydrate');
