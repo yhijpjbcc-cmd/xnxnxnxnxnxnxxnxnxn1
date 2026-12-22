@@ -38,10 +38,10 @@
 npm run db:migrate      # تطبيق الهجرات (idempotent)
 npm run db:status       # عرض المطبَّق والمعلّق
 npm run db:seed         # إعدادات أساسية فقط (أسعار/عملة/دعم) — لا يخترع خدمات ولا مستخدمين
-npm run db:import -- --input /path/backup.zip --dry-run
-npm run db:import -- --input /path/backup.zip
-npm run load:check -- --base http://127.0.0.1:3000 --concurrency 20 --duration 10
-npm run pg:selftest     # يحتاج: npm i --no-save @electric-sql/pglite
+node sada-db-import.js --input /path/backup.zip --dry-run
+node sada-db-import.js --input /path/backup.zip
+node sada-load-check.js -- --base http://127.0.0.1:3000 --concurrency 20 --duration 10
+node sada-pg-selftest.js     # يحتاج: npm i --no-save @electric-sql/pglite
 ```
 
 ---
@@ -62,7 +62,7 @@ npm run pg:selftest     # يحتاج: npm i --no-save @electric-sql/pglite
 - **لا يعدّل الملف المصدر إطلاقاً** (يفتح SQLite بوضع read-only).
 - **dry-run** يطبع عدد السجلات لكل جدول قبل أي كتابة:
   ```bash
-  npm run db:import -- --input /path/backup.zip --dry-run
+  node sada-db-import.js --input /path/backup.zip --dry-run
   ```
 - أي جذر غير معروف لهذا الإصدار **يوقف الاستيراد** ويُسمّى بالاسم، إلا إذا مرّرت
   `--allow-unmapped` عندها يُحفظ كما هو في جدول `documents` دون تفسير.
@@ -73,7 +73,7 @@ npm run pg:selftest     # يحتاج: npm i --no-save @electric-sql/pglite
     (نشطة + ظاهرة + لها سعر + حدود الكمية) ثم يُدخل طلباً تجريبياً داخل معاملة ويعمل rollback.
 - استيراد الكتالوج فقط عند وصول نسخة قديمة بلا مستخدمين:
   ```bash
-  npm run db:import -- --input /path/catalog.json --only services,categoryMeta,catalogSettings
+  node sada-db-import.js --input /path/catalog.json --only services,categoryMeta,catalogSettings
   ```
 
 ---
@@ -143,6 +143,6 @@ npm run pg:selftest     # يحتاج: npm i --no-save @electric-sql/pglite
 1. `GET /healthz` → `"postgres":{"configured":true,"ready":true,"pendingWrites":0}`.
 2. `npm run db:status` → كل الهجرات مطبَّقة.
 3. لوحة الإدارة → قاعدة البيانات: اختبار قراءة/كتابة/حذف ناجح.
-4. `npm run load:check -- --base https://<domain> --concurrency 20 --duration 15`
+4. `node sada-load-check.js -- --base https://<domain> --concurrency 20 --duration 15`
    → `[LOAD_CHECK_VERDICT] PASS` (p95 أقل من 400ms وأخطاء أقل من 1%).
 5. تأكد أن الكتالوج مستورد: `SELECT count(*) FROM catalog_services;`

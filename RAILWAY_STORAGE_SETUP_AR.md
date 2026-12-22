@@ -25,12 +25,12 @@
 
 ## أول تشغيل
 
-- يطبّق السيرفر الهجرات تلقائياً (`db/migrations`).
+- يطبّق السيرفر الهجرات تلقائياً (`sada-db-0001-init.sql`).
 - يطبع بيانات دخول الأدمن مرة واحدة إذا لم تكن مضبوطة:
   `================ ADMIN BOOTSTRAP (يُعرض مرة واحدة) ================`
   سجّل الدخول ثم اضبط `ADMIN_PASSWORD` لتثبيت كلمة مرور تعرفها.
 - الكتالوج يبدأ فارغاً. استورده من نسختك أو من مزوّد SMM:
-  `npm run db:import -- --input /path/backup.zip --dry-run` ثم بدون `--dry-run`.
+  `node sada-db-import.js --input /path/backup.zip --dry-run` ثم بدون `--dry-run`.
 
 ## تشغيل Railway
 
@@ -45,7 +45,7 @@
 1. `GET /healthz` → `"postgres":{"configured":true,"ready":true,"pendingWrites":0}`.
 2. `npm run db:status` → كل الهجرات مطبَّقة.
 3. من لوحة الإدارة → قاعدة البيانات: تحقق من أعداد المستخدمين/الطلبات/الخدمات.
-4. `npm run load:check -- --base https://<domain> --concurrency 20 --duration 15`
+4. `node sada-load-check.js -- --base https://<domain> --concurrency 20 --duration 15`
    → `[LOAD_CHECK_VERDICT] PASS`.
 5. جرّب: تسجيل مستخدم، تعديل رصيد تجريبي، إنشاء طلب على خدمة مستوردة، ثم تحقق من ظهورها.
 

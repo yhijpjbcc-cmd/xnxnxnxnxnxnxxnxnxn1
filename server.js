@@ -16,7 +16,7 @@ const { createTelegramBotPoller } = require('./telegram-bot-polling');
 const { mergeUserRefundRows, buildUserOrderLookup, findOrderForRefund } = require('./user-history-index');
 // R29: PostgreSQL is the durable source of truth; the local SQLite tree is a
 // rebuildable read cache. When DATABASE_URL is absent the previous behaviour is kept.
-const pgLayer = require('./db');
+const pgLayer = require('./sada-db');
 const PG_ENABLED = !!(String(process.env.DATABASE_URL || process.env.SADA_DATABASE_URL || '').trim());
 let PG_STORE = null, PG_REPO = null, PG_POOL = null;
 let PG_STARTUP_STATUS = { configured: PG_ENABLED, ready: false, reason: PG_ENABLED ? 'not-initialized' : 'not-configured', mode: PG_ENABLED ? 'postgres-primary+sqlite-cache' : 'sqlite-local-primary' };
@@ -503,7 +503,7 @@ function purgeCatalogServiceSnapshots(){
 purgeCatalogServiceSnapshots();
 const APP_NAME = 'صدى العراق';
 const APP_VERSION = '4.3';
-const BUILD_ID = 'SADA-4.3-R29.0-POSTGRES-20261223-01';
+const BUILD_ID = 'SADA-4.3-R29.1-FLAT-20261223-01';
 // Keep the owner's admin identity available after packaging, but store only a scrypt hash
 // in the project. Railway variables can still explicitly override this packaged credential.
 function loadBundledAdminAuth(){
@@ -14626,6 +14626,10 @@ function serveStatic(req,res,urlObj){
   if(mediaMatch){const mediaType=mediaMatch[1].toLowerCase(),folder=mediaType==='push'?'push-media':mediaType==='maintenance'?'maintenance-media':'custom-shop-media',file=mediaMatch[2],full=path.join(DATA,folder,file);return fs.readFile(full,(err,buf)=>{if(err)return json(res,404,{error:'Not found'});res.statusCode=200;res.setHeader('Content-Type',mediaTypeForImage(path.extname(file)));res.setHeader('Cache-Control','public, max-age=3600');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Content-Length',String(buf.length));return req.method==='HEAD'?res.end():res.end(buf);});}
   const bundled=bundledAssetRecord(p);
   if(bundled){res.statusCode=200;res.setHeader('Content-Type',bundled.contentType);res.setHeader('Cache-Control',urlObj.searchParams.has('v')?'public, max-age=31536000, immutable':'public, max-age=300, must-revalidate');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Content-Length',String(bundled.buffer.length));res.setHeader('ETag','"'+crypto.createHash('sha1').update(bundled.buffer).digest('hex')+'"');return req.method==='HEAD'?res.end():res.end(bundled.buffer);}
+  // R29.1 flat package: the browser keeps requesting the same /assets/... URLs, but the
+  // files now live at the repository root (GitHub's phone uploader cannot create folders).
+  const flatAssetAlias=p.match(/^\/assets\/(sada-(?:runtime|shell|theme)\.[A-Za-z0-9]+\.(?:js|css)|shell-manifest\.(?:js|json))$/i);
+  if(flatAssetAlias)p='/'+flatAssetAlias[1];
   const baseName=path.posix.basename(p).toLowerCase();
   // The public root contains the browser app and static assets only. Never expose
   // server implementation modules, release manifests, operational docs, or tests.
@@ -14633,8 +14637,11 @@ function serveStatic(req,res,urlObj){
     'server.js','package.json','package-lock.json','bundled-assets.json','config.json','admin-auth.json','authproviders.json','login.json','noauth.json','cookies.txt',
     'firebase-service-account.json','firebase-connection.json','provider-network-security.js','local-rtdb.js','firebase-rtdb-mirror.js',
     'database-backup.js','restore-database-backup.js','catalog-backup.js','service-catalog-identity.js','telegram-bot-polling.js',
-    'translation-providers.js','user-history-index.js','full-stack-e2e.js','api-addon.js','clean_release_manifest.json'
+    'translation-providers.js','user-history-index.js','full-stack-e2e.js','api-addon.js','clean_release_manifest.json',
+    'sada-db.js','sada-db-pool.js','sada-db-store.js','sada-db-project.js','sada-db-repo.js','sada-db-migrate.js','sada-db-seed.js','sada-db-import.js',
+    'sada-load-check.js','sada-pg-selftest.js','shell-manifest.js','shell-manifest.json','sada-db-0001-init.sql'
   ]);
+  if(/\.sql$/i.test(p)) return json(res,403,{error:'Forbidden'});
   if(blockedFiles.has(baseName) || /\.(?:md|txt)$/i.test(p) || /^\/(?:data|tests|scripts|node_modules|database)(?:\/|$)/i.test(p) || /(?:^|\/)\.(?:env|git|npmrc)/i.test(p) || /(?:^|\/)(?:start_here|readme|release-smoke|api-runtime-smoke|asiacell-runtime-smoke|full-flow-audit)[^/]*$/i.test(p) || /(?:^|\/)(?:database\.rules\.json|railway\.json|nixpacks\.toml|dockerfile)$/i.test(p)) return json(res,403,{error:'Forbidden'});
   const file=path.resolve(ROOT,'.'+p);
   const relative=path.relative(ROOT,file);
@@ -14652,7 +14659,7 @@ function serveStatic(req,res,urlObj){
       //  * The HTML shell must stay fresh, but it now revalidates instead of being "no-store",
       //    so an unchanged shell costs a 304 with zero body instead of a full 780 KB transfer.
       //  * Everything else revalidates cheaply as well.
-      const isHashedShellAsset=/^\/assets\/[a-z0-9-]+\.[a-f0-9]{16}\.(?:css|js)$/i.test(p);
+      const isHashedShellAsset=/^\/(?:assets\/)?sada-[a-z0-9-]+\.[a-f0-9]{16}\.(?:css|js)$/i.test(p);
       const forceFresh=['.html','.js','.css','.json','.webmanifest'].includes(ext);
       if(isHashedShellAsset){
         res.setHeader('Cache-Control','public, max-age=31536000, immutable');

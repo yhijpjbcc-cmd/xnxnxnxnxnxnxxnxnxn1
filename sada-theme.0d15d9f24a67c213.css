@@ -1,0 +1,321 @@
+/* ============================================================================
+ * صدى العراق — R28.1  طبقة التصميم الجديدة (Theme Layer)
+ * ملف إضافي فقط: لا يغيّر بنية الصفحة ولا يمسّ منطق التطبيق.
+ * يُحمّل بعد sada-shell.*.css ليرتقي بالشكل: بطاقات، أزرار، قوائم، حقول،
+ * حالات تحميل، وحركات ناعمة — مع احترام إعداد تقليل الحركة.
+ * ========================================================================== */
+
+/* --- 1) لوحة الألوان والخلفية ------------------------------------------- */
+html {
+  --sada-accent: #2fd9c6;
+  --sada-accent-2: #6f8bff;
+  --sada-accent-soft: rgba(47, 217, 198, .14);
+  --sada-ring: 0 0 0 3px rgba(47, 217, 198, .22);
+  --sada-card: linear-gradient(168deg, rgba(23, 36, 60, .92), rgba(11, 19, 34, .96));
+  --sada-card-hover: linear-gradient(168deg, rgba(30, 47, 78, .96), rgba(14, 24, 42, .98));
+  --sada-line: rgba(126, 168, 255, .14);
+  --sada-line-strong: rgba(126, 168, 255, .26);
+  --sada-shadow-1: 0 1px 2px rgba(0, 0, 0, .35), 0 8px 24px -18px rgba(0, 0, 0, .9);
+  --sada-shadow-2: 0 18px 50px -28px rgba(0, 0, 0, .95), 0 0 0 1px rgba(126, 168, 255, .08);
+}
+
+html body {
+  background:
+    radial-gradient(1100px 520px at 88% -10%, rgba(111, 139, 255, .16), transparent 62%),
+    radial-gradient(900px 480px at 4% 0%, rgba(47, 217, 198, .12), transparent 60%),
+    radial-gradient(700px 700px at 50% 120%, rgba(111, 139, 255, .08), transparent 65%),
+    var(--bg);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* شريط تمرير أنحف وأجمل */
+html body ::-webkit-scrollbar { width: 6px; height: 6px; }
+html body ::-webkit-scrollbar-track { background: transparent; }
+html body ::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(47, 217, 198, .55), rgba(111, 139, 255, .45));
+  border-radius: 99px;
+}
+html body ::-webkit-scrollbar-thumb:hover { background: linear-gradient(180deg, #2fd9c6, #6f8bff); }
+
+/* --- 2) العناوين والنصوص ------------------------------------------------ */
+html body h1, html body h2, html body h3 { letter-spacing: -.2px; }
+html body h1 { line-height: 1.28; }
+html body h2 { line-height: 1.34; }
+html body p { line-height: 1.75; }
+
+/* --- 3) البطاقات والحاويات ---------------------------------------------- */
+html body .card,
+html body .sada-card,
+html body .panel,
+html body .box,
+html body .adm-card {
+  border: 1px solid var(--sada-line);
+  border-radius: 16px;
+  background: var(--sada-card);
+  box-shadow: var(--sada-shadow-1);
+  transition: border-color .22s ease, box-shadow .22s ease, transform .22s ease, background .22s ease;
+}
+html body a.card:hover,
+html body .card.is-link:hover,
+html body .svc-card:hover {
+  border-color: var(--sada-line-strong);
+  box-shadow: var(--sada-shadow-2);
+  transform: translateY(-2px);
+}
+
+/* فواصل ناعمة */
+html body hr { border: 0; height: 1px; background: linear-gradient(90deg, transparent, var(--sada-line-strong), transparent); }
+
+/* --- 4) الأزرار ---------------------------------------------------------- */
+html body .btn,
+html body button.btn,
+html body .bp {
+  border-radius: 12px;
+  font-weight: 700;
+  letter-spacing: .1px;
+  transition: transform .16s ease, box-shadow .2s ease, filter .2s ease, background .2s ease;
+  will-change: transform;
+}
+html body .btn:active,
+html body button.btn:active { transform: translateY(1px) scale(.995); }
+
+html body .btn.bp,
+html body button.bp,
+html body .btn-primary {
+  background-image: linear-gradient(135deg, var(--sada-accent) 0%, #35b8e8 45%, var(--sada-accent-2) 100%);
+  border: 0;
+  color: #04121a;
+  box-shadow: 0 10px 26px -14px rgba(47, 217, 198, .85), inset 0 1px 0 rgba(255, 255, 255, .35);
+}
+html body .btn.bp:hover,
+html body .btn-primary:hover {
+  filter: brightness(1.06) saturate(1.05);
+  box-shadow: 0 14px 34px -14px rgba(47, 217, 198, .95), inset 0 1px 0 rgba(255, 255, 255, .45);
+}
+
+html body .btn.bs,
+html body .btn.bs2,
+html body .btn.ghost {
+  background: rgba(126, 168, 255, .08);
+  border: 1px solid var(--sada-line);
+  color: var(--t0);
+}
+html body .btn.bs:hover,
+html body .btn.bs2:hover,
+html body .btn.ghost:hover { background: rgba(126, 168, 255, .15); border-color: var(--sada-line-strong); }
+
+html body .btn:focus-visible,
+html body button:focus-visible,
+html body a:focus-visible,
+html body input:focus-visible,
+html body select:focus-visible,
+html body textarea:focus-visible {
+  outline: 0;
+  box-shadow: var(--sada-ring);
+}
+
+/* --- 5) الحقول ---------------------------------------------------------- */
+html body input.inp,
+html body select.inp,
+html body textarea,
+html body .inp {
+  border-radius: 12px;
+  border: 1px solid var(--sada-line);
+  background: rgba(8, 16, 30, .72);
+  color: var(--t0);
+  transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
+}
+html body input.inp:hover,
+html body select.inp:hover,
+html body textarea:hover,
+html body .inp:hover { border-color: var(--sada-line-strong); }
+html body input.inp:focus,
+html body select.inp:focus,
+html body textarea:focus,
+html body .inp:focus {
+  border-color: rgba(47, 217, 198, .55);
+  box-shadow: 0 0 0 3px rgba(47, 217, 198, .16);
+  background: rgba(10, 20, 36, .92);
+}
+
+/* --- 6) قائمة الفئات (كاتب الـ dropdown) -------------------------------- */
+html body #cat-menu,
+html body .dropdown-menu,
+html body .dd-menu {
+  border: 1px solid var(--sada-line-strong);
+  border-radius: 16px;
+  background: linear-gradient(170deg, rgba(19, 31, 52, .99), rgba(9, 16, 30, .99));
+  box-shadow: 0 28px 60px -24px rgba(0, 0, 0, .95);
+  backdrop-filter: blur(14px) saturate(1.1);
+  max-height: min(62vh, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: sada-pop .18s cubic-bezier(.2, .9, .25, 1) both;
+}
+html body #cat-menu .cat-opt,
+html body .dropdown-menu > div,
+html body .dd-menu > div {
+  border-radius: 10px;
+  transition: background .15s ease, transform .15s ease, color .15s ease;
+}
+html body #cat-menu .cat-opt:hover,
+html body .dropdown-menu > div:hover,
+html body .dd-menu > div:hover {
+  background: rgba(47, 217, 198, .12);
+  transform: translateX(-2px);
+}
+
+/* --- 7) قائمة الخدمات والصفوف ------------------------------------------- */
+html body #svc-options {
+  border: 1px solid var(--sada-line-strong);
+  border-radius: 16px;
+  background: linear-gradient(170deg, rgba(19, 31, 52, .99), rgba(9, 16, 30, .99));
+  box-shadow: 0 28px 60px -24px rgba(0, 0, 0, .95);
+  backdrop-filter: blur(14px);
+  max-height: min(66vh, 520px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: sada-pop .18s cubic-bezier(.2, .9, .25, 1) both;
+}
+html body .sada1550-service-row,
+html body .svc-row,
+html body #svc-options > div {
+  border-radius: 12px;
+  transition: background .16s ease, transform .16s ease, border-color .16s ease;
+  border: 1px solid transparent;
+}
+html body .sada1550-service-row:hover,
+html body .svc-row:hover,
+html body #svc-options > div:hover {
+  background: rgba(126, 168, 255, .09);
+  border-color: var(--sada-line);
+  transform: translateX(-2px);
+}
+html body .sada1550-service-row.is-active,
+html body .svc-row.is-active,
+html body .sada1550-service-row[aria-selected="true"] {
+  background: linear-gradient(90deg, rgba(47, 217, 198, .16), rgba(111, 139, 255, .1));
+  border-color: rgba(47, 217, 198, .34);
+}
+
+/* --- 8) الشريط الجانبي -------------------------------------------------- */
+html body #sb .sb-body .sb-link,
+html body .sb-link {
+  border-radius: 12px;
+  transition: background .16s ease, color .16s ease, transform .16s ease, box-shadow .16s ease;
+  border: 1px solid transparent;
+}
+html body .sb-link:hover {
+  background: rgba(126, 168, 255, .1);
+  border-color: var(--sada-line);
+  transform: translateX(-2px);
+}
+html body .sb-link.on,
+html body .sb-link.active {
+  background: linear-gradient(90deg, rgba(47, 217, 198, .18), rgba(111, 139, 255, .12));
+  border-color: rgba(47, 217, 198, .3);
+  box-shadow: inset 0 0 0 1px rgba(47, 217, 198, .1);
+}
+
+/* --- 9) الشارات والأرقام ------------------------------------------------ */
+html body .badge,
+html body .chip,
+html body .pill {
+  border-radius: 999px;
+  border: 1px solid var(--sada-line);
+  background: rgba(126, 168, 255, .08);
+}
+html body .sada226-price-label {
+  border-radius: 999px;
+  letter-spacing: .1px;
+}
+
+/* --- 10) حالات التحميل (Skeleton) -------------------------------------- */
+@keyframes sada-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+html body .sada-skeleton,
+html body .skeleton {
+  border-radius: 12px;
+  background: linear-gradient(90deg, rgba(126, 168, 255, .06) 25%, rgba(126, 168, 255, .16) 37%, rgba(126, 168, 255, .06) 63%);
+  background-size: 200% 100%;
+  animation: sada-shimmer 1.35s linear infinite;
+}
+
+/* --- 11) النوافذ والطبقات ---------------------------------------------- */
+html body .modal,
+html body .modal-box,
+html body .sheet {
+  border-radius: 20px;
+  border: 1px solid var(--sada-line-strong);
+  background: linear-gradient(170deg, rgba(21, 34, 56, .99), rgba(8, 15, 28, .99));
+  box-shadow: 0 40px 90px -30px rgba(0, 0, 0, .95);
+  animation: sada-rise .22s cubic-bezier(.2, .9, .25, 1) both;
+}
+html body .modal-backdrop,
+html body .overlay { backdrop-filter: blur(6px); }
+
+/* --- 12) الجداول -------------------------------------------------------- */
+html body table thead th {
+  background: rgba(126, 168, 255, .07);
+  font-weight: 700;
+  border-bottom: 1px solid var(--sada-line);
+}
+html body table tbody tr { transition: background .15s ease; }
+html body table tbody tr:hover { background: rgba(126, 168, 255, .05); }
+
+/* --- 13) حركات ---------------------------------------------------------- */
+@keyframes sada-pop { from { opacity: 0; transform: translateY(-6px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes sada-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+/* --- 14) الجوال -------------------------------------------------------- */
+@media (max-width: 640px) {
+  html body .btn,
+  html body button.btn { min-height: 44px; }
+  html body .sb-link { min-height: 44px; }
+  html body .sada1550-service-row,
+  html body #svc-options > div { min-height: 46px; }
+  html body #cat-menu,
+  html body #svc-options { max-height: min(70vh, 520px); }
+  html body .card,
+  html body .panel { border-radius: 14px; }
+}
+
+/* --- 15) احترام تقليل الحركة ------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  html body *,
+  html body *::before,
+  html body *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+
+/* R28.2 — Admin workspace polish (visual-only; existing IDs and handlers are preserved). */
+#adm-panel .adm-layout{background:linear-gradient(145deg,#081426,#0b1829)!important;border:1px solid rgba(95,151,190,.14)!important;border-radius:18px!important;overflow:hidden!important}
+#adm-panel .adm-sb{background:#0a1728!important;border-left:1px solid rgba(95,151,190,.16)!important}
+#adm-panel .adm-sb-item{color:#c6d5e7!important;border:1px solid transparent!important;border-right:3px solid transparent!important;border-radius:10px!important;transition:background .12s ease,border-color .12s ease,color .12s ease!important}
+#adm-panel .adm-sb-item:hover{background:rgba(47,217,198,.07)!important;color:#f3fbff!important;border-color:rgba(47,217,198,.12)!important}
+#adm-panel .adm-sb-item.on{background:linear-gradient(100deg,rgba(47,217,198,.16),rgba(47,217,198,.035))!important;color:#72efdb!important;border-color:rgba(47,217,198,.2)!important;border-right-color:#35d9c5!important;box-shadow:inset 0 0 0 1px rgba(47,217,198,.035)!important}
+#adm-panel .adm-sb-item.on i{color:#72efdb!important;filter:none!important}
+#adm-panel .adm-main{background:transparent!important;padding:12px!important}
+#adm-panel .adm-sub{color:#dce8f5!important}
+#adm-panel .adm-sec-hd{border-bottom:1px solid rgba(113,160,198,.18)!important;padding-bottom:12px!important;margin-bottom:14px!important}
+#adm-panel .adm-sec-ttl{color:#f3f8ff!important;font-weight:950!important;letter-spacing:-.2px!important}
+#adm-panel .adm-sub .card,#adm-panel .adm-sub .adm-card,#adm-panel .adm-sub [class*="-card"]{border-color:rgba(113,160,198,.16)!important;background:linear-gradient(155deg,rgba(17,34,55,.96),rgba(11,24,41,.98))!important;box-shadow:0 5px 16px rgba(0,0,0,.16)!important}
+#adm-panel .adm-sub .inp,#adm-panel .adm-sub input:not([type="checkbox"]):not([type="radio"]),#adm-panel .adm-sub select,#adm-panel .adm-sub textarea{background:#09172a!important;border-color:rgba(113,160,198,.22)!important;color:#edf6ff!important}
+#adm-panel .adm-sub .inp:focus,#adm-panel .adm-sub input:focus,#adm-panel .adm-sub select:focus,#adm-panel .adm-sub textarea:focus{border-color:rgba(47,217,198,.65)!important;box-shadow:0 0 0 2px rgba(47,217,198,.12)!important}
+#adm-panel .adm-sub .btn.bp,#adm-panel .adm-sub .btn-primary{background:linear-gradient(135deg,#20cdb8,#269fce)!important;color:#04141d!important;border:0!important;box-shadow:0 5px 16px rgba(32,205,184,.12)!important}
+#adm-panel .adm-sub .btn.bs2,#adm-panel .adm-sub .btn.bs{background:rgba(111,139,255,.09)!important;border-color:rgba(111,139,255,.2)!important;color:#d8e7ff!important}
+#adm-panel .adm-sub .btn.bdng{background:rgba(239,68,68,.09)!important;border-color:rgba(239,68,68,.22)!important;color:#ffb4b4!important}
+#adm-panel .adm-sub table{border-collapse:separate!important;border-spacing:0!important;border:1px solid rgba(113,160,198,.15)!important;border-radius:12px!important;overflow:hidden!important;background:rgba(8,20,36,.55)!important}
+#adm-panel .adm-sub th{background:#10243a!important;color:#a9c5dc!important;border-bottom:1px solid rgba(113,160,198,.16)!important}
+#adm-panel .adm-sub td{border-bottom:1px solid rgba(113,160,198,.09)!important;color:#dbe8f5!important}
+#adm-panel .adm-sub tr:last-child td{border-bottom:0!important}
+#adm-panel .adm-sub .badge,#adm-panel .adm-sub .adm-badge{border-radius:999px!important}
+#adm-panel .adm-sub .btn,#adm-panel .adm-sb-item{will-change:auto!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+@media(max-width:760px){#adm-panel .adm-layout{border-radius:13px!important}#adm-panel .adm-main{padding:8px!important}#adm-panel .adm-sec-hd{gap:8px!important}#adm-panel .adm-sub .card{border-radius:13px!important}}
+@media(prefers-reduced-motion:reduce){#adm-panel *,#adm-panel *::before,#adm-panel *::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}

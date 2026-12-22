@@ -1,0 +1,10 @@
+{
+  "build": "R29.1",
+  "cssFile": "sada-shell.460ad07ca77fe034.css",
+  "runtimeFile": "sada-runtime.7db13712dc476fe0.js",
+  "cssBytes": 777864,
+  "runtimeBytes": 2520085,
+  "chunkCount": 129,
+  "chunkBoundary": "/*__SADA_R28_CHUNK_BOUNDARY__*/",
+  "styleCount": 145
+}
