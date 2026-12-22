@@ -1,7 +1,7 @@
 'use strict';
 
-// Restore a plain, unencrypted Sada Iraq ZIP backup into the persistent data directory.
-// Archive encryption and user-supplied backup keys are intentionally unsupported.
+// Restore a Sada Iraq backup (encrypted .zip.enc or legacy plain .zip) into the data directory.
+// Encrypted archives use AES-256-GCM with the deployment key (SADA_BACKUP_ENCRYPTION_KEY).
 // Usage: SADA_DATA_DIR=/data node restore-database-backup.js backup.zip [--replace]
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,13 +11,30 @@ const { DatabaseSync } = require('node:sqlite');
 
 const MAX_ENTRY_BYTES = 256 * 1024 * 1024;
 const MAX_TOTAL_UNCOMPRESSED_BYTES = 300 * 1024 * 1024;
+function restoreEncryptionKey() {
+  const raw = String(process.env.SADA_BACKUP_ENCRYPTION_KEY || process.env.SADA_ENCRYPTION_KEY || process.env.SESSION_SECRET || '').trim();
+  if (raw.length < 16) return null;
+  return crypto.createHash('sha256').update('sadairaq-backup-v2|' + raw).digest();
+}
 function decryptArchive(input) {
   const data = Buffer.isBuffer(input) ? input : fs.readFileSync(input);
   if (data.length >= 4 && data.readUInt32LE(0) === 0x04034b50) return data;
-  if (data.length >= 8 && data.subarray(0, 8).toString('ascii') === 'SADAENC1') {
-    throw new Error('هذه نسخة ZIP.ENC قديمة ومشفّرة؛ النظام الحالي يقبل نسخ ZIP العادية فقط ولا يطلب أو يستخدم أي مفتاح فك تشفير. أنشئ نسخة ZIP عادية من إصدار صدى العراق الحالي.');
+  if (data.length >= 8 && data.subarray(0, 8).toString('ascii') === 'SADAENC2') {
+    const key = restoreEncryptionKey();
+    if (!key) throw new Error('النسخة مشفّرة (AES-256-GCM) ولا يوجد مفتاح فك التشفير. اضبط SADA_BACKUP_ENCRYPTION_KEY بنفس قيمة الخدمة الأصلية ثم أعد المحاولة.');
+    const iv = data.subarray(8, 20), tag = data.subarray(20, 36), body = data.subarray(36);
+    try {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAuthTag(tag);
+      return Buffer.concat([decipher.update(body), decipher.final()]);
+    } catch (_) {
+      throw new Error('تعذر فك تشفير النسخة: المفتاح غير مطابق أو الملف تالف.');
+    }
   }
-  throw new Error('صيغة النسخة غير صحيحة؛ ارفع ملف ZIP العادي الصادر من صدى العراق. لا يلزم أي مفتاح تشفير أو فك تشفير.');
+  if (data.length >= 8 && data.subarray(0, 8).toString('ascii') === 'SADAENC1') {
+    throw new Error('هذه نسخة ZIP.ENC قديمة بمفتاح غير مدعوم في هذا الإصدار. استخدم نسخة مشفّرة حديثة (.zip.enc) أو ZIP عادية.');
+  }
+  throw new Error('صيغة النسخة غير صحيحة؛ ارفع ملف ZIP أو ZIP.ENC الصادر من صدى العراق.');
 }
 const CRC32_TABLE = (() => {
   const table = new Uint32Array(256);

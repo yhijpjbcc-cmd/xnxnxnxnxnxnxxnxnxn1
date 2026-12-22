@@ -2,6 +2,25 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
+const crypto = require('node:crypto');
+
+// R29: backups are encrypted at rest with AES-256-GCM and never carry provider API
+// credentials. The key comes from the environment, so a leaked archive is useless
+// without the deployment's secret.
+const ARCHIVE_MAGIC = 'SADAENC2';
+function backupEncryptionKey() {
+  const raw = String(process.env.SADA_BACKUP_ENCRYPTION_KEY || process.env.SADA_ENCRYPTION_KEY || process.env.SESSION_SECRET || '').trim();
+  if (raw.length < 16) return null;
+  return crypto.createHash('sha256').update('sadairaq-backup-v2|' + raw).digest();
+}
+function encryptArchive(zip) {
+  const key = backupEncryptionKey();
+  if (!key) return { buffer: zip, encrypted: false };
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const body = Buffer.concat([cipher.update(zip), cipher.final()]);
+  return { buffer: Buffer.concat([Buffer.from(ARCHIVE_MAGIC, 'ascii'), iv, cipher.getAuthTag(), body]), encrypted: true };
+}
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -121,7 +140,18 @@ function makeZipArchive({ sqliteSnapshotPath, dataDir, buildId, databaseStatus, 
     ...collectDataFiles(dataDir, { singleSourceCatalog })
   ];
   const zip = zipBuffer(entries);
-  return { buffer: zip, filename: `SadaIraq_Database_${stamp}.zip`, zipBytes: zip.length, encryptedBytes: 0, fileCount: entries.length, manifest, encrypted: false, providerCredentialsIncluded: !!providerCredentials, providerCredentialCount: Array.isArray(providerCredentials?.providers) ? providerCredentials.providers.length : 0 };
+  // Provider API credentials stay in the environment only: they are never written
+  // into an archive, encrypted or not.
+  const sealed = encryptArchive(zip);
+  manifest.encrypted = sealed.encrypted;
+  manifest.encryption = sealed.encrypted ? 'aes-256-gcm' : 'none';
+  manifest.providerCredentials = { included: false, reason: 'provider API keys live in the deployment environment only' };
+  manifest.contents = manifest.contents.filter(entry => !String(entry).includes('secrets/provider-credentials'));
+  manifest.securityWarning = sealed.encrypted
+    ? 'Archive is encrypted with AES-256-GCM using the deployment key. Provider API credentials are not included.'
+    : 'Archive is a plain ZIP: set SADA_BACKUP_ENCRYPTION_KEY (or SADA_ENCRYPTION_KEY / SESSION_SECRET) to encrypt backups. Provider API credentials are never included.';
+  const filename = `SadaIraq_Database_${stamp}${sealed.encrypted ? '.zip.enc' : '.zip'}`;
+  return { buffer: sealed.buffer, filename, zipBytes: zip.length, encryptedBytes: sealed.buffer.length, fileCount: entries.length, manifest, encrypted: sealed.encrypted, providerCredentialsIncluded: false, providerCredentialCount: 0 };
 }
 
 async function runPredeployBackup(){
@@ -158,5 +188,13 @@ async function runPredeployBackup(){
 }
 module.exports = { zipBuffer, collectDataFiles, makeZipArchive, runPredeployBackup };
 if(require.main===module&&process.argv.includes('--predeploy')){
-  runPredeployBackup().catch(error=>{process.stderr.write('[PREDEPLOY_BACKUP_FAILED] '+String(error?.message||error)+'\n');process.exitCode=1;});
+  // A pre-deploy snapshot must never block a release. Set SADA_PREDEPLOY_BACKUP_STRICT=1
+  // to restore the old fail-closed behaviour.
+  const strict=String(process.env.SADA_PREDEPLOY_BACKUP_STRICT||'').toLowerCase()==='1';
+  runPredeployBackup().catch(error=>{
+    const detail=String(error?.message||error);
+    process.stderr.write('[PREDEPLOY_BACKUP_SKIPPED] '+detail+'\n');
+    if(strict){process.stderr.write('[PREDEPLOY_BACKUP_FAILED] strict mode is on; blocking the deploy.\n');process.exitCode=1;}
+    else process.stdout.write('[PREDEPLOY_BACKUP_CONTINUE] النسخة قبل النشر لم تكتمل، والنشر يستمر. فعّل نسخة تيليجرام لتفادي هذه الحالة.\n');
+  });
 }

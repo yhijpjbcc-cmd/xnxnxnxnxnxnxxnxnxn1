@@ -1,7 +1,7 @@
 {
   "appName": "صدى العراق",
-  "version": "4.2",
-  "buildId": "SADA-4.2-R28.8-RAILWAY-FIX-20261222-01",
+  "version": "4.3",
+  "buildId": "SADA-4.3-R29.0-POSTGRES-20261223-01",
   "currency": "USD",
   "exchangeRate": 1250,
   "fixedRecharge": "AsiaCell: 5,000 IQD = 3 USD; wallet accounting unit remains 1 USD = 1,250 IQD",
@@ -50,7 +50,7 @@
   "supportWhatsappUrl": "https://wa.me/9647762267959",
   "supportWhatsappNumber": "9647762267959",
   "telegramChannelUrl": "https://t.me/jbhbhg58",
-  "storageMode": "firebase-rtdb-cloud-primary+sqlite-hot-cache",
+  "storageMode": "postgres-primary+sqlite-read-cache",
   "displayExchangeRate": 1666.6666666666667,
   "accountingExchangeRate": 1250,
   "asiacellRechargeRate": 1666.6666666666667
