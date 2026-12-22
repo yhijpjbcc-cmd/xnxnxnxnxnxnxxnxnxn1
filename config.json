@@ -1,7 +1,7 @@
 {
   "appName": "صدى العراق",
   "version": "4.2",
-  "buildId": "SADA-4.2-R28.7-SECURITY-PERFORMANCE-20261222-03",
+  "buildId": "SADA-4.2-R28.8-RAILWAY-FIX-20261222-01",
   "currency": "USD",
   "exchangeRate": 1250,
   "fixedRecharge": "AsiaCell: 5,000 IQD = 3 USD; wallet accounting unit remains 1 USD = 1,250 IQD",

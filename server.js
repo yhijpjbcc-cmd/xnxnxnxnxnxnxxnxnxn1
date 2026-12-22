@@ -494,7 +494,7 @@ function purgeCatalogServiceSnapshots(){
 purgeCatalogServiceSnapshots();
 const APP_NAME = 'صدى العراق';
 const APP_VERSION = '4.2';
-const BUILD_ID = 'SADA-4.2-R28.7-SECURITY-PERFORMANCE-20261222-03';
+const BUILD_ID = 'SADA-4.2-R28.8-RAILWAY-FIX-20261222-01';
 // Keep the owner's admin identity available after packaging, but store only a scrypt hash
 // in the project. Railway variables can still explicitly override this packaged credential.
 function loadBundledAdminAuth(){
@@ -14589,7 +14589,7 @@ function serveStatic(req,res,urlObj){
     'server.js','package.json','package-lock.json','bundled-assets.json','config.json','admin-auth.json','authproviders.json','login.json','noauth.json','cookies.txt',
     'firebase-service-account.json','firebase-connection.json','provider-network-security.js','local-rtdb.js','firebase-rtdb-mirror.js',
     'database-backup.js','restore-database-backup.js','catalog-backup.js','service-catalog-identity.js','telegram-bot-polling.js',
-    'translation-providers.js','full-stack-e2e.js','api-addon.js','clean_release_manifest.json'
+    'translation-providers.js','user-history-index.js','full-stack-e2e.js','api-addon.js','clean_release_manifest.json'
   ]);
   if(blockedFiles.has(baseName) || /\.(?:md|txt)$/i.test(p) || /^\/(?:data|tests|scripts|node_modules|database)(?:\/|$)/i.test(p) || /(?:^|\/)\.(?:env|git|npmrc)/i.test(p) || /(?:^|\/)(?:start_here|readme|release-smoke|api-runtime-smoke|asiacell-runtime-smoke|full-flow-audit)[^/]*$/i.test(p) || /(?:^|\/)(?:database\.rules\.json|railway\.json|nixpacks\.toml|dockerfile)$/i.test(p)) return json(res,403,{error:'Forbidden'});
   const file=path.resolve(ROOT,'.'+p);
