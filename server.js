@@ -14,8 +14,8 @@ const { createProviderServiceIdentityIndex } = require('./service-catalog-identi
 const { restore: restoreDatabaseArchive, restoreStreaming: restoreDatabaseArchiveStreaming, rollbackRestore: rollbackDatabaseRestore, finalizeRestore: finalizeDatabaseRestore, recoverInterruptedRestores } = require('./restore-database-backup');
 const { createTelegramBotPoller } = require('./telegram-bot-polling');
 const { mergeUserRefundRows, buildUserOrderLookup, findOrderForRefund } = require('./user-history-index');
-// R29: PostgreSQL is the durable source of truth; the local SQLite tree is a
-// rebuildable read cache. When DATABASE_URL is absent the previous behaviour is kept.
+// R29.1: built-in SQLite is the standalone primary store. PostgreSQL or Firebase
+// can be enabled as external durable stores; a Railway Volume preserves local SQLite.
 const pgLayer = require('./sada-db');
 const PG_ENABLED = !!(String(process.env.DATABASE_URL || process.env.SADA_DATABASE_URL || '').trim());
 let PG_STORE = null, PG_REPO = null, PG_POOL = null;
@@ -477,9 +477,9 @@ const DATA_IS_PERSISTENT = process.env.NODE_ENV==='test'
   ? DATA_IS_EXTERNAL
   : !!PERSISTENT_VOLUME_ROOT && isPathInsideDirectory(DATA,PERSISTENT_VOLUME_ROOT);
 const FIREBASE_DATABASE_URL_ENV_PRESENT = !!String(process.env.FIREBASE_DATABASE_URL||process.env.SADA_FIREBASE_DATABASE_URL||'').trim();
-const DATA_STORAGE_MODE = FIREBASE_DATABASE_URL_ENV_PRESENT ? (DATA_IS_PERSISTENT ? 'firebase-cloud+sqlite-hot-cache+volume' : 'firebase-cloud+release-local-sqlite-cache') : (DATA_IS_PERSISTENT ? 'persistent-volume' : (DATA_IS_EXTERNAL ? 'external-unverified' : 'release-local'));
+const DATA_STORAGE_MODE = PG_ENABLED ? 'postgres-primary+sqlite-cache' : (FIREBASE_DATABASE_URL_ENV_PRESENT ? (DATA_IS_PERSISTENT ? 'firebase-cloud+sqlite-hot-cache+volume' : 'firebase-cloud+release-local-sqlite-cache') : (DATA_IS_PERSISTENT ? 'sqlite-volume-primary' : (DATA_IS_EXTERNAL ? 'sqlite-external-unverified' : 'sqlite-local-primary')));
 const ORDER_CACHE = createOrderCache({dataDir:DATA,maxOrdersPerUser:5000,isSqlitePrimary:()=>LOCAL_DATABASE_PRIMARY===true,getDatabase:()=>LOCAL_DB});
-const ORDER_PERSISTENCE_CONFIGURED = DATA_IS_PERSISTENT || FIREBASE_DATABASE_URL_ENV_PRESENT;
+const ORDER_PERSISTENCE_CONFIGURED = PG_ENABLED || DATA_IS_PERSISTENT || FIREBASE_DATABASE_URL_ENV_PRESENT;
 // Names of the retired per-catalog JSON mirrors. In local-primary mode, ensureData
 // must not recreate these files after the one-time migration removes them.
 const LEGACY_CATALOG_JSON_MIRROR_FILENAMES = new Set(['services.json','category_meta.json','provider_services.json','free_services.json','manual_services.json','free_service_groups.json','catalog_settings.json']);
@@ -503,7 +503,7 @@ function purgeCatalogServiceSnapshots(){
 purgeCatalogServiceSnapshots();
 const APP_NAME = 'صدى العراق';
 const APP_VERSION = '4.3';
-const BUILD_ID = 'SADA-4.3-R29.1-FLAT-20261223-01';
+const BUILD_ID = 'SADA-4.3-R29.1-FLAT-20261225-02';
 // Keep the owner's admin identity available after packaging, but store only a scrypt hash
 // in the project. Railway variables can still explicitly override this packaged credential.
 function loadBundledAdminAuth(){
@@ -4811,10 +4811,12 @@ const SAVED_FIREBASE_CONNECTION_CONFIG=null;
 const CONFIGURED_FIREBASE_DATABASE_URL=String(process.env.FIREBASE_DATABASE_URL||process.env.SADA_FIREBASE_DATABASE_URL||'').trim();
 const FIREBASE_DATABASE_URL=CONFIGURED_FIREBASE_DATABASE_URL;
 const FIREBASE_DATABASE_URL_SOURCE=FIREBASE_DATABASE_URL?'railway-environment':'not-configured';
-const SADA_FIREBASE_SYNC_REQUIRED=String(process.env.SADA_FIREBASE_SYNC_REQUIRED||'true').toLowerCase()!=='false';
-const LOCAL_DATABASE_PRIMARY=true; // Internal fast-cache adapter; Firebase is the durable authority when configured.
+// PostgreSQL/Firebase are optional cloud stores. With neither configured, the built-in
+// node:sqlite database is the standalone primary store; a Railway Volume keeps it durable.
+const SADA_FIREBASE_SYNC_REQUIRED=String(process.env.SADA_FIREBASE_SYNC_REQUIRED||'false').toLowerCase()!=='false';
+const LOCAL_DATABASE_PRIMARY=true; // SQLite is canonical standalone storage; configured cloud stores are optional durable mirrors/backends.
 if(!LOCAL_DATABASE_PRIMARY){try{const _banStore=readJSON('users.json',{users:{}});for(const [k,u] of Object.entries(_banStore.users||{})){if(isSadaAdminBannedAccount(u)){const name=String(u.username||k).trim().toLowerCase();if(name)SADA_ADMIN_BANNED_USERNAMES.add(name);}}}catch(_){}}
-const SADA_DATABASE_MODE=FIREBASE_DATABASE_URL?'firebase-primary-with-sqlite-hot-cache':'sqlite-local-primary';
+const SADA_DATABASE_MODE=PG_ENABLED?'postgres-primary+sqlite-cache':(FIREBASE_DATABASE_URL?'firebase-primary-with-sqlite-hot-cache':(DATA_IS_PERSISTENT?'sqlite-volume-primary':'sqlite-local-primary'));
 LOCAL_PRIMARY_CATALOG_STORAGE=true;
 const DATABASE_DIR=path.join(DATA,'database');
 const LOCAL_DATABASE_FILE=path.join(DATABASE_DIR,'sadairaq.sqlite');
@@ -4856,9 +4858,9 @@ if(LOCAL_DATABASE_PRIMARY && process.env.NODE_ENV==='production' && !DATA_IS_PER
   // A Volume remains recommended for local outbox recovery and binary uploads, but is
   // not required for cloud-backed user/catalog/order records when Firebase is healthy.
   console.warn('[SQLITE_HOT_CACHE_VOLATILE_WARNING] '+JSON.stringify({
-    storageMode:FIREBASE_DATABASE_URL?'firebase-cloud+release-local-sqlite-cache':'release-local-sqlite-fallback',
+    storageMode:FIREBASE_DATABASE_URL?'firebase-cloud+release-local-sqlite-cache':'sqlite-local-primary',
     databaseFile:LOCAL_DATABASE_FILE,
-    warning:FIREBASE_DATABASE_URL?'Firebase holds the durable structured database; local SQLite is a rebuildable hot cache. A Volume is recommended for local outbox recovery and uploaded files.':'Firebase is not configured; the current release-local SQLite is temporary and will be rejected by strict production startup.'
+    warning:FIREBASE_DATABASE_URL?'Firebase holds the durable structured database; local SQLite is a rebuildable hot cache. A Volume is recommended for local outbox recovery and uploaded files.':'SQLite is active as the primary database, but this Railway release filesystem is temporary. Attach a Volume at /data to keep the database across redeploys.'
   }));
 }
 if(LOCAL_DATABASE_PRIMARY && process.env.NODE_ENV==='production' && Number(process.env.RAILWAY_REPLICAS||1)>1){
@@ -9769,7 +9771,7 @@ async function routeAPI(req,res,urlObj){
     if(!isAdmin(req))return json(res,403,{ok:false,error:'غير مصرح'});
     const warnings=[];
     const safe=(label,fn,fallback)=>{try{return fn();}catch(error){warnings.push(label+': '+String(error?.message||error).slice(0,130));return fallback;}};
-    const dbStatus=safe('قراءة SQLite',()=>({ready:!!LOCAL_DB?.hasData?.(),engine:'sqlite',revision:Number(LOCAL_DB?.revision?.()||0)}),{ready:false,engine:'sqlite',revision:0});
+    const dbStatus=safe('قراءة SQLite',()=>({ready:!!LOCAL_DB?.status?.().ready,engine:'sqlite',revision:Number(LOCAL_DB?.revision?.()||0),nodeCount:Number(LOCAL_DB?.status?.().nodeCount||0)}),{ready:false,engine:'sqlite',revision:0,nodeCount:0});
     const last=safe('آخر نسخة',()=>readJSON('database-backup-status.json',{}),{});
     const bot=safe('إعدادات بوت النسخ',()=>databaseBackupBotConfig(),{token:'',chatId:'',tokenConfigured:false,chatConfigured:false,storedToken:false,botUsername:''});
     const pricing=safe('إعدادات الأسعار',()=>localGlobalPricing(),{lastResult:null,intervalMinutes:1,lastAttemptAt:null,lastSuccessAt:null});
@@ -9779,7 +9781,9 @@ async function routeAPI(req,res,urlObj){
     let firebaseProbe=null;if(FIREBASE_MIRROR){try{firebaseProbe=await FIREBASE_MIRROR.verify({timeoutMs:7000});}catch(error){warnings.push('Firebase: '+String(error?.message||error).slice(0,130));}}
     const firebaseStatus=FIREBASE_MIRROR?.status?.()||FIREBASE_MIRROR_STARTUP_STATUS;
     const firebaseReady=!!(FIREBASE_MIRROR&&firebaseProbe?.ok&&firebaseStatus.pendingWrites===0);
-    return json(res,200,{ok:true,mode:PG_STORE?'postgres-primary+sqlite-cache':(FIREBASE_MIRROR?'firebase-primary-with-sqlite-hot-cache':'sqlite-local-primary'),postgres:PG_STORE?PG_STORE.status():PG_STARTUP_STATUS,storageKind:PG_STORE?'postgres+sqlite-read-cache':(FIREBASE_MIRROR?'firebase-realtime-database+sqlite-hot-cache':'sqlite-fallback'),connected:PG_STORE?true:(FIREBASE_MIRROR?!!firebaseProbe?.ok:!!dbStatus.ready),readVerified:FIREBASE_MIRROR?!!firebaseProbe?.ok:!!dbStatus.ready,cloudDatabase:FIREBASE_MIRROR?{ready:firebaseReady,mirror:firebaseStatus,probe:firebaseProbe}:FIREBASE_MIRROR_STARTUP_STATUS,structuredDataPersistent:isStructuredDataPersistent(),localCache:{engine:'sqlite',ready:!!dbStatus.ready,nodeCount:Number(dbStatus.nodeCount||0),rebuildable:!!FIREBASE_MIRROR},probePath:FIREBASE_MIRROR?'__sadaSystem/firebaseMirror/schemaVersion':'database/sadairaq.sqlite',recoveryMode:LOCAL_DATABASE_RECOVERY_MODE,database:dbStatus,databaseSummary:summary,persistentVolume:DATA_IS_PERSISTENT,volumeProbe,dataDirectory:DATA,databaseFile,telegramBackup:{configured:!!(bot.tokenConfigured&&bot.chatConfigured),tokenConfigured:!!bot.tokenConfigured,chatConfigured:!!bot.chatConfigured,storedToken:!!bot.storedToken,botUsername:bot.botUsername,chatLinked:!!bot.chatId,last,automation:{active:!!DATABASE_AUTOMATION_TIMER,intervalMinutes:DATABASE_AUTOMATION_INTERVAL_MINUTES,startedAt:DATABASE_AUTOMATION_STARTED_AT,nextRunAt:DATABASE_AUTOMATION_NEXT_AT,running:DATABASE_AUTOMATION_RUNNING}},priceWatcher:{enabled:!!PRICE_GUARD_ENABLED,intervalMs:PRICE_WATCH_MS,intervalMinutes:Math.round(PRICE_WATCH_MS/60000),lastWatchAt:PRICE_GUARD_STATUS.lastWatchAt||null,lastWatchUpdated:Number(PRICE_GUARD_STATUS.lastWatchUpdated||0),lastError:PRICE_GUARD_STATUS.lastError||''},providerSync:{...(pricing.lastResult||{}),intervalMs:LOCAL_DATABASE_PRIMARY?60_000:(Number(pricing.intervalMinutes)||5)*60_000,cadenceMinutes:LOCAL_DATABASE_PRIMARY?1:(Number(pricing.intervalMinutes)||5),lastAttemptAt:pricing.lastAttemptAt||null,lastSuccessAt:pricing.lastSuccessAt||null},warnings});
+    const standaloneStorageMode=DATA_IS_PERSISTENT?'sqlite-volume-primary':'sqlite-local-primary';
+    if(!PG_STORE&&!FIREBASE_MIRROR&&!DATA_IS_PERSISTENT)warnings.push('SQLite تعمل كمخزن أساسي محلي، لكن لا توجد Railway Volume دائمة؛ قد تُفقد البيانات عند إعادة النشر. اربط Volume على /data.');
+    return json(res,200,{ok:true,mode:PG_STORE?'postgres-primary+sqlite-cache':(FIREBASE_MIRROR?'firebase-primary-with-sqlite-hot-cache':standaloneStorageMode),postgres:PG_STORE?PG_STORE.status():PG_STARTUP_STATUS,storageKind:PG_STORE?'postgres+sqlite-read-cache':(FIREBASE_MIRROR?'firebase-realtime-database+sqlite-hot-cache':'sqlite-file-primary'),connected:PG_STORE?true:(FIREBASE_MIRROR?!!firebaseProbe?.ok:!!dbStatus.ready),readVerified:FIREBASE_MIRROR?!!firebaseProbe?.ok:!!dbStatus.ready,cloudDatabase:FIREBASE_MIRROR?{ready:firebaseReady,mirror:firebaseStatus,probe:firebaseProbe}:{configured:false,ready:true,mode:'standalone-sqlite',message:'لا توجد قاعدة سحابية مطلوبة؛ SQLite المدمجة هي قاعدة البيانات الأساسية.'},structuredDataPersistent:isStructuredDataPersistent(),localCache:{engine:'sqlite',ready:!!dbStatus.ready,nodeCount:Number(dbStatus.nodeCount||0),rebuildable:!!(PG_STORE||FIREBASE_MIRROR)},probePath:FIREBASE_MIRROR?'__sadaSystem/firebaseMirror/schemaVersion':'database/sadairaq.sqlite',recoveryMode:LOCAL_DATABASE_RECOVERY_MODE,database:dbStatus,databaseSummary:summary,persistentVolume:DATA_IS_PERSISTENT,volumeProbe,dataDirectory:DATA,databaseFile,telegramBackup:{configured:!!(bot.tokenConfigured&&bot.chatConfigured),tokenConfigured:!!bot.tokenConfigured,chatConfigured:!!bot.chatConfigured,storedToken:!!bot.storedToken,botUsername:bot.botUsername,chatLinked:!!bot.chatId,last,automation:{active:!!DATABASE_AUTOMATION_TIMER,intervalMinutes:DATABASE_AUTOMATION_INTERVAL_MINUTES,startedAt:DATABASE_AUTOMATION_STARTED_AT,nextRunAt:DATABASE_AUTOMATION_NEXT_AT,running:DATABASE_AUTOMATION_RUNNING}},priceWatcher:{enabled:!!PRICE_GUARD_ENABLED,intervalMs:PRICE_WATCH_MS,intervalMinutes:Math.round(PRICE_WATCH_MS/60000),lastWatchAt:PRICE_GUARD_STATUS.lastWatchAt||null,lastWatchUpdated:Number(PRICE_GUARD_STATUS.lastWatchUpdated||0),lastError:PRICE_GUARD_STATUS.lastError||''},providerSync:{...(pricing.lastResult||{}),intervalMs:LOCAL_DATABASE_PRIMARY?60_000:(Number(pricing.intervalMinutes)||5)*60_000,cadenceMinutes:LOCAL_DATABASE_PRIMARY?1:(Number(pricing.intervalMinutes)||5),lastAttemptAt:pricing.lastAttemptAt||null,lastSuccessAt:pricing.lastSuccessAt||null},warnings});
   }
   if(p==='/api/admin/database/bot-config'&&req.method==='GET'){
     if(!isAdmin(req))return json(res,403,{ok:false,error:'غير مصرح'});
@@ -13288,7 +13292,7 @@ async function routeAPI(req,res,urlObj){
     // A not-yet-connected app must not wait for or silently query the old bundled RTDB.
     if(FIREBASE_ENABLED){try{const remote=await firebaseGetJson('config/telegramChannelUrl',1800);if(typeof remote==='string'&&remote.trim())telegramChannelUrl=remote.trim();else if(remote&&typeof remote.url==='string')telegramChannelUrl=remote.url.trim();}catch(_){}}
     if(!isValidTelegramChannelUrl(telegramChannelUrl)||['https://t.me/jgkhfcvn','https://t.me/hddjh55'].includes(telegramChannelUrl.replace(/\/$/,'')))telegramChannelUrl='https://t.me/jbhbhg58';
-    return json(res,200,{appName:APP_NAME,version:APP_VERSION,buildId:BUILD_ID,storageMode:FIREBASE_MIRROR?'firebase-primary-with-sqlite-hot-cache':(LOCAL_DATABASE_PRIMARY?'sqlite-local-primary':'local-only'),database:LOCAL_DB?.status?.()||null,firebase:null,firebaseVapidKey:'',maintenance:(()=>{const m=readJSON('settings.json',{}).maintenance||{};return {enabled:m.enabled===true,title:String(m.title||'التطبيق متوقف مؤقتاً'),message:String(m.message||''),reason:String(m.reason||''),imageUrl:String(m.imageUrl||'')}})(),currency:'USD',exchangeRate:FIXED_RATE,accountingExchangeRate:FIXED_RATE,asiacellRechargeRate:ASIACELL_RECHARGE_RATE,displayExchangeRate:ASIACELL_RECHARGE_RATE,fixedRecharge:'AsiaCell: 5,000 IQD = 3 USD; wallet accounting unit remains 1 USD = 1,250 IQD',rateTable:[1000,2000,3000,4000,5000,6000,7000,8000,9000,10000].map(i=>({iqd:i,usd:asiacellUsdFromIqd(i)})),supportWhatsappUrl:waUrl,supportWhatsappNumber:normalizeWhatsAppNumber(waUrl),telegramChannelUrl});
+    return json(res,200,{appName:APP_NAME,version:APP_VERSION,buildId:BUILD_ID,storageMode:DATA_STORAGE_MODE,databaseMode:PG_STORE?'postgres-primary+sqlite-cache':(FIREBASE_MIRROR?'firebase-primary-with-sqlite-hot-cache':(DATA_IS_PERSISTENT?'sqlite-volume-primary':'sqlite-local-primary')),persistentStorageConfigured:isStructuredDataPersistent(),storageWarning:!PG_ENABLED&&!FIREBASE_DATABASE_URL&&!DATA_IS_PERSISTENT?'SQLite تعمل محلياً دون Railway Volume دائمة؛ اربط Volume على /data لحماية البيانات عند إعادة النشر.':'',database:LOCAL_DB?.status?.()||null,firebase:null,firebaseVapidKey:'',maintenance:(()=>{const m=readJSON('settings.json',{}).maintenance||{};return {enabled:m.enabled===true,title:String(m.title||'التطبيق متوقف مؤقتاً'),message:String(m.message||''),reason:String(m.reason||''),imageUrl:String(m.imageUrl||'')}})(),currency:'USD',exchangeRate:FIXED_RATE,accountingExchangeRate:FIXED_RATE,asiacellRechargeRate:ASIACELL_RECHARGE_RATE,displayExchangeRate:ASIACELL_RECHARGE_RATE,fixedRecharge:'AsiaCell: 5,000 IQD = 3 USD; wallet accounting unit remains 1 USD = 1,250 IQD',rateTable:[1000,2000,3000,4000,5000,6000,7000,8000,9000,10000].map(i=>({iqd:i,usd:asiacellUsdFromIqd(i)})),supportWhatsappUrl:waUrl,supportWhatsappNumber:normalizeWhatsAppNumber(waUrl),telegramChannelUrl});
   }
   if(p==='/api/auth/google-config'&&req.method==='GET'){return json(res,200,{ok:true,enabled:!!String(process.env.GOOGLE_CLIENT_ID||'').trim(),clientId:String(process.env.GOOGLE_CLIENT_ID||'').trim()});}
   if(p==='/api/auth/captcha'&&req.method==='GET'){const wait=rateLimit(req,'captcha');if(wait)return json(res,429,{ok:false,error:'طلبات تحقق كثيرة؛ أعد المحاولة بعد قليل.'},{'Retry-After':String(wait)});return json(res,200,{ok:true,...issueMathCaptcha(req)});}
@@ -14553,7 +14557,7 @@ async function routeAPI(req,res,urlObj){
     try { buildFile=fs.readFileSync(path.join(ROOT,'BUILD_ID.txt'),'utf8').trim(); } catch(_) {}
     let releasePackage={},releaseConfig={},addonText='';try{releasePackage=JSON.parse(fs.readFileSync(path.join(ROOT,'package.json'),'utf8'))}catch(_){}try{releaseConfig=JSON.parse(fs.readFileSync(path.join(ROOT,'config.json'),'utf8'))}catch(_){}try{addonText=fs.readFileSync(path.join(ROOT,'api-addon.js'),'utf8')}catch(_){}const addonVersion=String(addonText.match(/version\s*:\s*['"]([^'"]+)/i)?.[1]||''),addonBuildId=String(addonText.match(/buildId\s*:\s*['"]([^'"]+)/i)?.[1]||''),addonConsistent=addonVersion===APP_VERSION&&addonBuildId===BUILD_ID;const deferredRuntimeScriptCount=(String(fs.readFileSync(path.join(ROOT,'index.html'),'utf8')).match(/<script\b[^>]*type=["']application\/x-sada-deferred-runtime["']/gi)||[]).length;const deferredRuntimeConsistent=deferredRuntimeScriptCount===129&&fs.readFileSync(path.join(ROOT,'index.html'),'utf8').includes('SADA_R2174_DEFERRED_RUNTIME_BOOTSTRAP');const deploymentConsistent=uiVersion===APP_VERSION&&uiBuildId===BUILD_ID&&versionFile===APP_VERSION&&buildFile===BUILD_ID&&String(releasePackage.version||'').split('.').slice(0,2).join('.')===APP_VERSION&&releasePackage.buildId===BUILD_ID&&releaseConfig.version===APP_VERSION&&releaseConfig.buildId===BUILD_ID&&addonConsistent&&deferredRuntimeConsistent;
     const dbInfo=firebaseDatabaseDiagnosticInfo();
-    const health={ok:deploymentConsistent,app:APP_NAME,version:APP_VERSION,buildId:BUILD_ID,uiVersion,uiBuildId,addonVersion,addonBuildId,addonConsistent,deferredRuntimeScriptCount,deferredRuntimeConsistent,versionFile,buildFile,deploymentConsistent,dataStorageMode:DATA_STORAGE_MODE,databaseMode:FIREBASE_MIRROR?'firebase-primary-with-sqlite-hot-cache':'sqlite-local-primary',firebaseMirror:FIREBASE_MIRROR?.status?.()||FIREBASE_MIRROR_STARTUP_STATUS,databaseRecoveryMode:LOCAL_DATABASE_RECOVERY_MODE,localDatabase:LOCAL_DB?{engine:'sqlite',ready:!!LOCAL_DB.hasData?.(),revision:Number(LOCAL_DB.revision?.()||0)}:null,firebaseUrlConfigured:!!FIREBASE_DATABASE_URL,firebaseDatabaseSource:FIREBASE_DATABASE_URL_SOURCE,firebaseServerAuthConfigured:firebaseServiceAccountConfigured(),firebaseDatabaseDriver:FIREBASE_MIRROR?'realtime-database-rest+sqlite-hot-cache':'not-configured',priceGuard:PRICE_GUARD_ENABLED,securityPatch:'1.6.92',providerCount:Object.keys(providerStore().providers||{}).length,time:new Date().toISOString(),node:process.version};
+    const health={ok:deploymentConsistent,app:APP_NAME,version:APP_VERSION,buildId:BUILD_ID,uiVersion,uiBuildId,addonVersion,addonBuildId,addonConsistent,deferredRuntimeScriptCount,deferredRuntimeConsistent,versionFile,buildFile,deploymentConsistent,dataStorageMode:DATA_STORAGE_MODE,databaseMode:PG_STORE?'postgres-primary+sqlite-cache':(FIREBASE_MIRROR?'firebase-primary-with-sqlite-hot-cache':(DATA_IS_PERSISTENT?'sqlite-volume-primary':'sqlite-local-primary')),firebaseMirror:FIREBASE_MIRROR?.status?.()||FIREBASE_MIRROR_STARTUP_STATUS,databaseRecoveryMode:LOCAL_DATABASE_RECOVERY_MODE,localDatabase:LOCAL_DB?{engine:'sqlite',ready:!!LOCAL_DB.hasData?.(),revision:Number(LOCAL_DB.revision?.()||0)}:null,firebaseUrlConfigured:!!FIREBASE_DATABASE_URL,firebaseDatabaseSource:FIREBASE_DATABASE_URL_SOURCE,firebaseServerAuthConfigured:firebaseServiceAccountConfigured(),firebaseDatabaseDriver:FIREBASE_MIRROR?'realtime-database-rest+sqlite-hot-cache':'not-configured',priceGuard:PRICE_GUARD_ENABLED,securityPatch:'1.6.92',providerCount:Object.keys(providerStore().providers||{}).length,time:new Date().toISOString(),node:process.version};
     // Keep operational configuration details private; only an authenticated admin can inspect them.
     if(isAdmin(req)){const credentialStatus=firebaseServiceAccountStatus();health.firebaseDatabase=FIREBASE_MIRROR?{enabled:true,mode:'firebase-primary-with-sqlite-hot-cache',host:dbInfo.host,source:dbInfo.source,databaseProjectHint:dbInfo.databaseProjectHint,serviceAccountProjectId:dbInfo.serviceAccountProjectId||null,configuredWebProjectId:dbInfo.configuredWebProjectId||null,serviceAccountProjectMatch:dbInfo.serviceAccountProjectMatch,mirror:FIREBASE_MIRROR.status()}:{enabled:false,mode:'not-configured',source:'not-configured'};health.securityConfig={sessionSecretConfigured:!!String(process.env.SESSION_SECRET||'').trim(),sessionSigningKeySource:SESSION_SECRET_SOURCE,sessionSigningKeyStable:['environment','firebase-service-credential','firebase-database-secret','admin-password-hash-env','sada-encryption-key','bundled-admin-auth-hash'].includes(SESSION_SECRET_SOURCE)||(DATA_IS_PERSISTENT&&['persistent-file','created-file'].includes(SESSION_SECRET_SOURCE)),dedicatedEncryptionKeyConfigured:!!String(process.env.SADA_ENCRYPTION_KEY||'').trim(),stableEncryptionAvailable:telegramEncryptionReady(),firebaseConfigured:!!FIREBASE_MIRROR,firebaseServiceAccountConfigured:credentialStatus.ok,firebaseCredentialStatus:{ok:credentialStatus.ok,code:credentialStatus.code,source:credentialStatus.source,message:credentialStatus.message},firebaseDatabaseSecretConfigured:false,firebaseAuthAvailable:false,emailServiceConfigured:!!(String(process.env.RESEND_API_KEY||'').trim()&&String(process.env.RESEND_FROM_EMAIL||process.env.EMAIL_FROM||'').trim()),telegramTokenFromEnvironment:!!String(process.env.TELEGRAM_BOT_TOKEN||'').trim(),adminPasswordFromEnvironment:!!(String(process.env.ADMIN_PASSWORD||'').trim()||String(process.env.ADMIN_PASSWORD_HASH||'').trim()),adminPasswordConfigured:adminPasswordConfigured()};}
     return json(res,200,health);
@@ -15255,7 +15259,7 @@ let SADA_DATABASE_READY_PROMISE=null;
 let SADA_CATALOG_READY=false;
 let SADA_CATALOG_READY_PROMISE=null;
 let SADA_CATALOG_READY_ERROR=null;
-const SADA_DATABASE_WAIT_TIMEOUT_MS=Math.max(5000,Number(process.env.SADA_DB_READY_TIMEOUT_MS)||45000);
+const SADA_DATABASE_WAIT_TIMEOUT_MS=Math.max(3000,Math.min(30000,Number(process.env.SADA_DB_READY_TIMEOUT_MS)||12000));
 const SADA_CATALOG_WAIT_TIMEOUT_MS=Math.max(15000,Math.min(180000,Number(process.env.SADA_CATALOG_READY_TIMEOUT_MS)||120000));
 function sadaDatabaseReadinessPromise(){
   if(SADA_DATABASE_READY)return Promise.resolve(true);
@@ -15311,15 +15315,22 @@ const server=http.createServer(async (req,res)=>{
     if(u.pathname==='/healthz'&&req.method==='GET'){
       const mem=process.memoryUsage();
       const appReady=SADA_DATABASE_READY&&(SADA_CATALOG_READY||process.env.SADA_NETLIFY_FUNCTION==='true');
-      return json(res,appReady?200:503,{ok:appReady,status:appReady?'ready':'warming',databaseReady:SADA_DATABASE_READY,catalogReady:SADA_CATALOG_READY,catalogError:SADA_CATALOG_READY_ERROR,databaseError:SADA_DATABASE_ERROR,version:APP_VERSION,buildId:BUILD_ID,uptimeSeconds:Math.floor(process.uptime()),orderArchiveReady:ORDER_CACHE.isReady(),persistentStorageConfigured:isStructuredDataPersistent(),storageMode:FIREBASE_MIRROR?(DATA_IS_PERSISTENT?'firebase-cloud+sqlite-hot-cache+volume':'firebase-cloud+release-local-sqlite-cache'):DATA_STORAGE_MODE,storageWarning:FIREBASE_MIRROR?'البيانات المنظمة محفوظة في Firebase وتُحمّل إلى SQLite محلياً عند التشغيل. ملفات الصور والوسائط المرفوعة تبقى ملفات منفصلة؛ احتفظ بنسخة تيليجرام أو اربط مساحة ملفات دائمة.':(DATA_IS_PERSISTENT?'':'Firebase غير مربوط؛ لا تعتمد على SQLite المؤقتة كمخزن دائم.'),databaseMode:PG_STORE?'postgres-primary+sqlite-cache':(FIREBASE_MIRROR?'firebase-primary-with-sqlite-hot-cache':'sqlite-local-primary'),postgres:PG_STORE?PG_STORE.status():PG_STARTUP_STATUS,firebaseMirror:FIREBASE_MIRROR?.status?.()||FIREBASE_MIRROR_STARTUP_STATUS,localDatabase:LOCAL_DB?{ready:true,engine:'sqlite',revision:Number(LOCAL_DB.revision?.()||0)}:null,memory:{rssMB:Number((mem.rss/1048576).toFixed(1)),heapUsedMB:Number((mem.heapUsed/1048576).toFixed(1))},checkedAt:nowISO()});
+      const healthStorageMode=PG_STORE?'postgres-primary+sqlite-cache':(FIREBASE_MIRROR?(DATA_IS_PERSISTENT?'firebase-cloud+sqlite-hot-cache+volume':'firebase-cloud+release-local-sqlite-cache'):(DATA_IS_PERSISTENT?'sqlite-volume-primary':'sqlite-local-primary'));
+      const healthStorageWarning=PG_STORE?'PostgreSQL هو المخزن الدائم؛ SQLite كاش محلي.':FIREBASE_MIRROR?'البيانات المنظمة محفوظة في Firebase وتُحمّل إلى SQLite محلياً عند التشغيل. ملفات الوسائط تحتاج مساحة دائمة أو نسخاً احتياطية.':DATA_IS_PERSISTENT?'SQLite تعمل داخل Railway Volume دائمة.':'SQLite تعمل محلياً دون Volume دائمة؛ ستبقى البيانات خلال إعادة تشغيل العملية وقد تُفقد عند إعادة النشر. اربط Volume على /data.';
+      return json(res,appReady?200:503,{ok:appReady,status:appReady?'ready':'warming',databaseReady:SADA_DATABASE_READY,catalogReady:SADA_CATALOG_READY,catalogError:SADA_CATALOG_READY_ERROR,databaseError:SADA_DATABASE_ERROR,version:APP_VERSION,buildId:BUILD_ID,uptimeSeconds:Math.floor(process.uptime()),orderArchiveReady:ORDER_CACHE.isReady(),persistentStorageConfigured:isStructuredDataPersistent(),storageMode:healthStorageMode,storageWarning:healthStorageWarning,databaseMode:PG_STORE?'postgres-primary+sqlite-cache':(FIREBASE_MIRROR?'firebase-primary-with-sqlite-hot-cache':(DATA_IS_PERSISTENT?'sqlite-volume-primary':'sqlite-local-primary')),postgres:PG_STORE?PG_STORE.status():PG_STARTUP_STATUS,firebaseMirror:FIREBASE_MIRROR?.status?.()||FIREBASE_MIRROR_STARTUP_STATUS,localDatabase:LOCAL_DB?{ready:true,engine:'sqlite',revision:Number(LOCAL_DB.revision?.()||0)}:null,memory:{rssMB:Number((mem.rss/1048576).toFixed(1)),heapUsedMB:Number((mem.heapUsed/1048576).toFixed(1))},checkedAt:nowISO()});
     }
     res._acceptEncoding=String(req.headers['accept-encoding']||'');
     // Never compress authentication/session or Telegram secret-management responses.
     res._allowJsonCompression=!(/^\/api\/auth(?:\/|$)/i.test(u.pathname)||/^\/api\/admin\/telegram(?:\/|$)/i.test(u.pathname));
     if(u.pathname.startsWith('/api/')){
-      if(!SADA_DATABASE_READY){
+      // These endpoints are intentionally independent of storage readiness. In
+      // particular, the human-verification challenge must load even while a cloud
+      // database is warming or unavailable; otherwise the login form can deadlock.
+      const databaseIndependentPaths=new Set(['/api/config','/api/health','/api/release','/api/auth/captcha','/api/auth/google-config']);
+      const normalizedApiPath=u.pathname.replace(/\/+$/,'')||'/';
+      if(!SADA_DATABASE_READY&&!databaseIndependentPaths.has(normalizedApiPath)){
         const ready=await waitForSadaDatabase(SADA_DATABASE_WAIT_TIMEOUT_MS);
-        if(!ready)return json(res,503,{ok:false,code:'db_warming',error:'قاعدة البيانات قيد التجهيز، أعد المحاولة بعد لحظات.',retryAfterSeconds:3,buildId:BUILD_ID});
+        if(!ready)return json(res,503,{ok:false,code:'db_warming',error:'قاعدة البيانات لم تجهز بعد. واجهة الموقع متاحة، لكن عمليات الحساب ستعمل فور جاهزية التخزين.',retryAfterSeconds:3,buildId:BUILD_ID});
       }
       const catalogApi=/^\/api\/(?:catalog(?:\/|$)|admin\/catalog(?:\/|$))/.test(u.pathname);
       const internalWarmup=isInternalCatalogWarmupRequest(req);
@@ -15374,11 +15385,15 @@ async function initializeDurableStoreForRuntime(){
 async function initializeFirebaseMirrorForRuntime(){
   const hasCredentialEnv=!!(process.env.FIREBASE_SERVICE_ACCOUNT_JSON||process.env.GOOGLE_SERVICE_ACCOUNT_JSON||process.env.FIREBASE_SERVICE_ACCOUNT_BASE64||process.env.FIREBASE_SERVICE_ACCOUNT_FILE||process.env.GOOGLE_APPLICATION_CREDENTIALS);
   if(!FIREBASE_DATABASE_URL){
-    FIREBASE_MIRROR_STARTUP_STATUS={configured:false,ready:false,reason:hasCredentialEnv?'database-url-missing':'not-configured',mode:'sqlite-local-primary'};
-    if(process.env.NODE_ENV==='production'&&SADA_FIREBASE_SYNC_REQUIRED)throw new Error('Firebase هو مخزن البيانات الدائم المطلوب لهذا الإصدار. أضف FIREBASE_DATABASE_URL وFIREBASE_SERVICE_ACCOUNT_JSON في Railway Variables قبل تشغيل الموقع.');
-    if(hasCredentialEnv)console.warn('[FIREBASE_MIRROR_NOT_STARTED] Service account is configured but FIREBASE_DATABASE_URL is missing. Running SQLite compatibility mode only.');
-    else console.warn('[FIREBASE_MIRROR_NOT_STARTED] Firebase environment variables are not configured; running the existing local cache mode.');
-    return {enabled:false,mode:'sqlite-local-primary'};
+    if(process.env.NODE_ENV==='production'&&SADA_FIREBASE_SYNC_REQUIRED){
+      FIREBASE_MIRROR_STARTUP_STATUS={configured:false,ready:false,reason:hasCredentialEnv?'database-url-missing':'not-configured',mode:'sqlite-local-primary'};
+      throw new Error('تم تفعيل SADA_FIREBASE_SYNC_REQUIRED لكن FIREBASE_DATABASE_URL غير مضبوط. ألغِ هذا الشرط لاستخدام SQLite المدمجة، أو أضف إعداد Firebase كاملاً.');
+    }
+    FIREBASE_MIRROR_STARTUP_STATUS={configured:false,ready:true,reason:'standalone-sqlite-ready',mode:'sqlite-local-primary',persistent:DATA_IS_PERSISTENT};
+    if(hasCredentialEnv)console.warn('[SQLITE_STANDALONE_READY] Firebase URL missing; using the built-in SQLite database.');
+    else console.info('[SQLITE_STANDALONE_READY] No external database configured; using built-in node:sqlite as the primary store.');
+    if(!DATA_IS_PERSISTENT)console.warn('[SQLITE_STORAGE_NOT_PERSISTENT] SQLite is active, but Railway has not attached a persistent Volume. Data can be lost on redeploy; mount a Volume at /data or configure a cloud database.');
+    return {enabled:false,mode:'sqlite-local-primary',persistent:DATA_IS_PERSISTENT};
   }
   if(!LOCAL_DB)throw new Error('لا يمكن تفعيل Firebase لأن قاعدة SQLite المحلية السريعة غير جاهزة.');
   const credential=firebaseServiceAccountStatus();
