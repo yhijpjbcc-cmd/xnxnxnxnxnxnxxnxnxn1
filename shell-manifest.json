@@ -1,11 +1,10 @@
 {
   "build": "R29.1",
   "cssFile": "sada-shell.460ad07ca77fe034.css",
-  "runtimeFile": "sada-runtime.4e204f8aaf212cbf.js",
+  "runtimeFile": "sada-runtime.e81065175895e22e.js",
   "cssBytes": 777864,
-  "runtimeBytes": 2521255,
+  "runtimeBytes": 2535694,
   "chunkCount": 129,
   "chunkBoundary": "/*__SADA_R28_CHUNK_BOUNDARY__*/",
-  "styleCount": 145,
-  "buildId": "SADA-4.3-R29.1-FLAT-20261225-02"
+  "styleCount": 145
 }

@@ -226,17 +226,21 @@ function createPostgresStore(options = {}) {
           out[String(row.k)] = isPlainObject(row.v) ? row.v : {};
         }
         summary[spec.path] = rows.length;
-        if (rows.length) originals.set.call(targetDb, spec.path, out);
+        // PostgreSQL is authoritative once populated. Always replace the local
+        // cache root, including with an empty object, so deleted/hidden rows do
+        // not survive as stale services after a redeploy or cache rebuild.
+        originals.set.call(targetDb, spec.path, out);
       }
       // support chats: rebuild chats/<user>/<message>
       const messages = await pool.many('SELECT chat_id, id, extra FROM support_messages ORDER BY created_at');
-      if (messages.length) {
+      {
         const chats = {};
         for (const row of messages) {
           const chat = chats[row.chat_id] || (chats[row.chat_id] = {});
           chat[row.id] = isPlainObject(row.extra) ? row.extra : {};
         }
         summary.chats = messages.length;
+        // Clear stale locally cached chats when the durable table is empty.
         originals.set.call(targetDb, 'chats', chats);
       }
       // documents: single values and nested roots

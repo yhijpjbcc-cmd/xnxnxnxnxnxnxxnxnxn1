@@ -82,7 +82,8 @@ check('writes through the app seam land in real tables', async ctx => {
   local.db.set('users/ali', { username: 'ali', name: 'علي', email: 'ali@example.com', balance: 3750, role: 'user', createdAt: '2026-12-01T00:00:00Z' });
   local.db.set('orders/o-1', { id: 'o-1', user: 'ali', serviceId: 's1', quantity: 500, status: 'pending', chargeIQD: 7500, createdAt: '2026-12-02T00:00:00Z' });
   local.db.set('categoryMeta/cat1', { name: 'متابعين', platform: 'Instagram', platforms: ['Instagram'] });
-  local.db.set('services/s1', { id: 's1', name: '1000 متابع', category: 'متابعين', platform: 'Instagram', rate: 3, min: 100, max: 5000 });
+  local.db.set('services/s1', { id: 's1', name: '1000 متابع', category: 'متابعين', categories: ['متابعين'], platform: 'Instagram', rate: 3.25, price: 0.00325, min: 100, max: 5000, enabled: true, active: true, hidden: false, publicVisible: true, profitMargin: 15 });
+  local.db.set('services/s-hidden', { id: 's-hidden', name: 'خدمة مخفية', category: 'متابعين', platform: 'Instagram', rate: 8.5, price: 0.0085, min: 100, max: 5000, enabled: false, active: false, hidden: true, publicVisible: false });
   local.db.set('chats/ali/m1', { user: 'ali', from: 'user', message: 'مرحبا', createdAt: '2026-12-03T00:00:00Z' });
   local.db.set('settings', { waUrl: 'https://wa.me/1' });
   const flushed = await store.flush();
@@ -95,8 +96,17 @@ check('writes through the app seam land in real tables', async ctx => {
   const order = await ctx.pool.one("SELECT username, charge_iqd FROM orders WHERE id = 'o-1'");
   assert.equal(order.username, 'ali');
   assert.equal(Number(order.charge_iqd), 7500);
-  const service = await ctx.pool.one("SELECT name, rate_per_1000 FROM catalog_services WHERE id = 's1'");
+  const service = await ctx.pool.one("SELECT name, rate_per_1000, price_units, active, public_visible, extra FROM catalog_services WHERE id = 's1'");
   assert.equal(service.name, '1000 متابع');
+  assert.equal(Number(service.rate_per_1000), 3.25);
+  assert.equal(Number(service.price_units), 0.00325);
+  assert.equal(service.active, true);
+  assert.equal(service.public_visible, true);
+  assert.equal(service.extra.profitMargin, 15);
+  const hidden = await ctx.pool.one("SELECT active, public_visible, rate_per_1000 FROM catalog_services WHERE id = 's-hidden'");
+  assert.equal(hidden.active, false);
+  assert.equal(hidden.public_visible, false);
+  assert.equal(Number(hidden.rate_per_1000), 8.5);
   const msg = await ctx.pool.one("SELECT body FROM support_messages WHERE chat_id = 'ali'");
   assert.equal(msg.body, 'مرحبا');
   ctx.store = store;
@@ -119,6 +129,8 @@ check('repositories answer the hot queries', async ctx => {
   assert.equal(counts, 1);
   const services = await repo.listServices({ publicOnly: true });
   assert.equal(services.services.length, 1);
+  assert.equal(services.services[0].id, 's1');
+  assert.equal(Number(services.services[0].rate_per_1000), 3.25);
 });
 
 check('a fresh cache hydrates back to the exact records', async ctx => {
@@ -133,6 +145,12 @@ check('a fresh cache hydrates back to the exact records', async ctx => {
   assert.equal(Number(users.ali.balance), 3750);
   const orders = fresh.db.get('orders');
   assert.equal(orders['o-1'].chargeIQD, 7500);
+  const services = fresh.db.get('services');
+  assert.equal(services.s1.rate, 3.25);
+  assert.equal(services.s1.price, 0.00325);
+  assert.equal(services.s1.profitMargin, 15);
+  assert.equal(services['s-hidden'].enabled, false);
+  assert.equal(services['s-hidden'].hidden, true);
   const chats = fresh.db.get('chats');
   assert.equal(chats.ali.m1.message, 'مرحبا');
   const settings = fresh.db.get('settings');
@@ -159,6 +177,18 @@ check('import accepts a legacy SQLite tree, verifies, and probes an order', asyn
   assert.equal(result.orderProbe.ok, true, JSON.stringify(result.orderProbe));
   const imported = await ctx.pool.one("SELECT name FROM catalog_services WHERE id = 'old-service'");
   assert.equal(imported.name, 'خدمة قديمة');
+});
+
+check('empty PostgreSQL catalog clears stale cached services', async ctx => {
+  const { createPostgresStore } = require(path.join(ROOT, 'sada-db-store'));
+  await ctx.pool.query("DELETE FROM catalog_services WHERE source = 'services'");
+  const fresh = makeLocalDb('empty-catalog');
+  fresh.db.set('services/stale-local-only', { id: 'stale-local-only', name: 'بيانات قديمة', rate: 99, enabled: true });
+  const store = createPostgresStore({ pool: ctx.pool, db: fresh.db, logger: { info() {}, error() {} } });
+  store.attach(fresh.db);
+  const boot = await store.bootstrap({});
+  assert.equal(boot.direction, 'postgres-to-local');
+  assert.deepEqual(fresh.db.get('services') || {}, {});
 });
 
 check('an unmapped root refuses the import instead of guessing', async ctx => {

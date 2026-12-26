@@ -1,3 +1,1 @@
-'use strict';
-// Generated compatibility manifest. Source of truth: shell-manifest.json.
-module.exports = Object.freeze(require('./shell-manifest.json'));
+module.exports = {"build":"R29.1","cssFile":"sada-shell.460ad07ca77fe034.css","runtimeFile":"sada-runtime.e81065175895e22e.js","cssBytes":777864,"runtimeBytes":2535694,"chunkCount":129,"chunkBoundary":"/*__SADA_R28_CHUNK_BOUNDARY__*/","styleCount":145};

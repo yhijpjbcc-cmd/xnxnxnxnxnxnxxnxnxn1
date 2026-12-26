@@ -1,13 +1,12 @@
 {
   "version": "4.3",
   "release": "R29.1",
-  "buildId": "SADA-4.3-R29.1-FLAT-20261225-02",
-  "purpose": "Flat Railway package: built-in SQLite primary store with optional PostgreSQL or Firebase cloud storage.",
-  "fileCount": 48,
+  "buildId": "SADA-4.3-R29.1-SERVER-OWNED-DB-READY-AUTH-ORDERS-20261226-01",
+  "purpose": "Flat Railway package (no subdirectories, uploadable from a phone): PostgreSQL as the durable store with a rebuildable SQLite read cache",
+  "fileCount": 47,
   "directoryCount": 0,
   "runtimeFiles": [
     ".node-version",
-    ".nvmrc",
     "BUILD_ID.txt",
     "POSTGRES_AR.md",
     "Procfile",
@@ -37,30 +36,31 @@
     "sada-db-store.js",
     "sada-db.js",
     "sada-load-check.js",
-    "sada-local-selftest.js",
     "sada-pg-selftest.js",
-    "sada-runtime-selftest.js",
-    "sada-runtime.4e204f8aaf212cbf.js",
+    "sada-runtime.e81065175895e22e.js",
     "sada-shell.460ad07ca77fe034.css",
     "sada-theme.0d15d9f24a67c213.css",
     "sadairaq-app-logo.webp",
     "sadairaq-logo.jpg",
     "server.js",
     "service-catalog-identity.js",
+    "session-secret.js",
     "shell-manifest.js",
     "shell-manifest.json",
     "telegram-bot-polling.js",
     "translation-providers.js",
     "user-history-index.js",
-    "version.txt"
+    "version.txt",
+    "PATCH_NOTES_AR.md"
   ],
   "documentationFiles": [
     "README_AR.txt",
     "RAILWAY_STORAGE_SETUP_AR.md",
-    "POSTGRES_AR.md"
+    "POSTGRES_AR.md",
+    "PATCH_NOTES_AR.md"
   ],
   "assetFiles": [
-    "sada-runtime.4e204f8aaf212cbf.js",
+    "sada-runtime.e81065175895e22e.js",
     "sada-shell.460ad07ca77fe034.css",
     "sada-theme.0d15d9f24a67c213.css",
     "shell-manifest.js",
@@ -71,10 +71,10 @@
     "CLEAN_RELEASE_MANIFEST.json"
   ],
   "excludedFromProductionZip": "node_modules, local data directory, logs, secrets, live databases, admin password hashes, provider API keys",
-  "preservation": "The source ZIP intentionally excludes the real production database and secrets. Never overwrite a live database with this clean package; first restore/import the existing Telegram or project backup into the persistent SQLite/selected cloud store.",
+  "preservation": "Admin bootstrap is generated once and stored in the database; provider API keys stay in environment variables and are never written into backups.",
   "preDeployBackup": "railway.json invokes npm run backup:before-deploy. In R29.0 it is best-effort: a failure is logged and the deploy continues. Set SADA_PREDEPLOY_BACKUP_STRICT=1 to fail closed.",
-  "validation": "npm test runs Node/runtime preflight, release smoke test, isolated SQLite CRUD/reopen/backup test, and live standalone HTTP/API startup test. Test environment uses an explicit compatibility override only when local Node is older than required 22.24.0.",
-  "rootCauseFix": "R29.1 hotfix keeps the flat root layout, adds .nvmrc, allows built-in SQLite with no external DB, preserves strict external DB checks when configured, bounds browser cleanup/runtime fetch, and lets CAPTCHA/config routes work before DB readiness.",
-  "storage": "Built-in SQLite is the standalone primary store. Railway Volume is required for durability across deploys; optional PostgreSQL/Firebase can provide cloud persistence.",
+  "validation": "Build preflight parses shipped modules and verifies release metadata, exact hashed runtime asset, assets, session signing, backup wiring, server database+catalog readiness gates including HTML-shell gating, CAPTCHA/login/register ordering, durable PostgreSQL account registration confirmation, and server-side order-cache priming. Automated local checks do not connect to the live Railway PostgreSQL instance or the live provider.",
+  "rootCauseFix": "R29.1 hotfix repairs a missing hashed runtime asset reference, bounds login/captcha waits, keeps signed-session bootstrap available during database warmup, bounds category loading retries, and replaces stale cache roots from authoritative PostgreSQL even when the source collection is empty. R29.1 follow-up centralizes catalog warmup on the server, prewarms public service/category responses, refreshes server caches after catalog writes, and protects signed sessions during DB hydration while aligning auth timeout with DB readiness. Final server-owned readiness patch makes healthz wait for both database and server-side catalog warm-up; gates CAPTCHA/login/register behind that readiness; browser receives the ready same-origin catalog snapshot only after startup gate; new local accounts are not acknowledged until PostgreSQL journal flush is confirmed; and the per-user orders index is primed on the server after authentication. The SPA HTML shell now waits on the server for both DB and catalog readiness before it is served, preventing customers from opening an incomplete order form while the server prepares data.",
+  "storage": "PostgreSQL is authoritative when DATABASE_URL is configured. Without PostgreSQL or Firebase, production requires a Railway Volume and uses embedded SQLite as the persistent primary store; a release-local SQLite disk is rejected.",
   "layout": "flat — every file at the repository root; the browser still requests /assets/<name> and the server maps that URL to the root file"
 }
