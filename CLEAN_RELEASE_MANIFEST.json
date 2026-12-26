@@ -1,7 +1,7 @@
 {
   "version": "4.3",
   "release": "R29.1",
-  "buildId": "SADA-4.3-R29.1-SERVER-OWNED-DB-READY-AUTH-ORDERS-20261226-01",
+  "buildId": "SADA-4.3-R29.1-FAST-PICKER-ORDERS-PROVIDER-SYNC-AUTH-20261226-05",
   "purpose": "Flat Railway package (no subdirectories, uploadable from a phone): PostgreSQL as the durable store with a rebuildable SQLite read cache",
   "fileCount": 47,
   "directoryCount": 0,
@@ -37,7 +37,7 @@
     "sada-db.js",
     "sada-load-check.js",
     "sada-pg-selftest.js",
-    "sada-runtime.e81065175895e22e.js",
+    "sada-runtime.d3d8a1e77f33920e.js",
     "sada-shell.460ad07ca77fe034.css",
     "sada-theme.0d15d9f24a67c213.css",
     "sadairaq-app-logo.webp",
@@ -60,7 +60,7 @@
     "PATCH_NOTES_AR.md"
   ],
   "assetFiles": [
-    "sada-runtime.e81065175895e22e.js",
+    "sada-runtime.d3d8a1e77f33920e.js",
     "sada-shell.460ad07ca77fe034.css",
     "sada-theme.0d15d9f24a67c213.css",
     "shell-manifest.js",
@@ -73,8 +73,10 @@
   "excludedFromProductionZip": "node_modules, local data directory, logs, secrets, live databases, admin password hashes, provider API keys",
   "preservation": "Admin bootstrap is generated once and stored in the database; provider API keys stay in environment variables and are never written into backups.",
   "preDeployBackup": "railway.json invokes npm run backup:before-deploy. In R29.0 it is best-effort: a failure is logged and the deploy continues. Set SADA_PREDEPLOY_BACKUP_STRICT=1 to fail closed.",
-  "validation": "Build preflight parses shipped modules and verifies release metadata, exact hashed runtime asset, assets, session signing, backup wiring, server database+catalog readiness gates including HTML-shell gating, CAPTCHA/login/register ordering, durable PostgreSQL account registration confirmation, and server-side order-cache priming. Automated local checks do not connect to the live Railway PostgreSQL instance or the live provider.",
-  "rootCauseFix": "R29.1 hotfix repairs a missing hashed runtime asset reference, bounds login/captcha waits, keeps signed-session bootstrap available during database warmup, bounds category loading retries, and replaces stale cache roots from authoritative PostgreSQL even when the source collection is empty. R29.1 follow-up centralizes catalog warmup on the server, prewarms public service/category responses, refreshes server caches after catalog writes, and protects signed sessions during DB hydration while aligning auth timeout with DB readiness. Final server-owned readiness patch makes healthz wait for both database and server-side catalog warm-up; gates CAPTCHA/login/register behind that readiness; browser receives the ready same-origin catalog snapshot only after startup gate; new local accounts are not acknowledged until PostgreSQL journal flush is confirmed; and the per-user orders index is primed on the server after authentication. The SPA HTML shell now waits on the server for both DB and catalog readiness before it is served, preventing customers from opening an incomplete order form while the server prepares data.",
+  "validation": "Build preflight verifies all shipped JavaScript, release metadata, the SHA-256 runtime filename, Railway settings, wallet configuration, and backup wiring. Smoke tests assert server-owned catalog gating, login/register without user math CAPTCHA, idle-prewarmed category index, bounded service and order rendering, server-cached order history, durable session helpers, provider price guard snapshots, and background provider status sync. Local tests do not connect to the production Railway PostgreSQL instance or the live provider. Final release also verifies complete removal of human-math CAPTCHA HTML and browser fetch logic.",
+  "rootCauseFix": "R29.1 hotfix repairs a missing hashed runtime asset reference, bounds login/captcha waits, keeps signed-session bootstrap available during database warmup, bounds category loading retries, and replaces stale cache roots from authoritative PostgreSQL even when the source collection is empty. R29.1 follow-up centralizes catalog warmup on the server, prewarms public service/category responses, refreshes server caches after catalog writes, and protects signed sessions during DB hydration while aligning auth timeout with DB readiness. Final server-owned readiness patch makes healthz wait for both database and server-side catalog warm-up; gates CAPTCHA/login/register behind that readiness; browser receives the ready same-origin catalog snapshot only after startup gate; new local accounts are not acknowledged until PostgreSQL journal flush is confirmed; and the per-user orders index is primed on the server after authentication. The SPA HTML shell now waits on the server for both DB and catalog readiness before it is served, preventing customers from opening an incomplete order form while the server prepares data. R29.1 performance follow-up: login shell waits only for durable user database, not supplier catalog; browser math challenge removed in favor of same-origin enforcement and server-side rate limiting; category lists are virtualized with server-prepared full search index; service sorting and order-service lookups avoid repeated full scans; order history reads the server cache and renders in 30-card pages; per-order supplier catalog fetch is removed, using the last fully synchronized provider snapshot and refusing stale-price orders without debit while a server refresh runs; provider acceptance returns immediately after durable receipt and provider status polling runs asynchronously. R29.1 order UX follow-up: after supplier acceptance and durable receipt confirmation, the customer is navigated to the orders page immediately; balance, dashboard and order-list refreshes run in the background. A duplicate-submit guard and staged progress label prevent repeated submissions. Category index/menu preparation is scheduled during browser idle time after catalog hydration so the first category tap is a cache hit.",
   "storage": "PostgreSQL is authoritative when DATABASE_URL is configured. Without PostgreSQL or Firebase, production requires a Railway Volume and uses embedded SQLite as the persistent primary store; a release-local SQLite disk is rejected.",
-  "layout": "flat — every file at the repository root; the browser still requests /assets/<name> and the server maps that URL to the root file"
+  "layout": "flat — every file at the repository root; the browser still requests /assets/<name> and the server maps that URL to the root file",
+  "runtimeBytes": 2534616,
+  "runtimeSha256": "d3d8a1e77f33920e842429054a489305d52866767c988fb65bc26088074bce3a"
 }

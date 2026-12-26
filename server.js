@@ -504,7 +504,7 @@ function purgeCatalogServiceSnapshots(){
 purgeCatalogServiceSnapshots();
 const APP_NAME = 'صدى العراق';
 const APP_VERSION = '4.3';
-const BUILD_ID = 'SADA-4.3-R29.1-SERVER-OWNED-DB-READY-AUTH-ORDERS-20261226-01';
+const BUILD_ID = 'SADA-4.3-R29.1-FAST-PICKER-ORDERS-PROVIDER-SYNC-AUTH-20261226-05';
 // Keep the owner's admin identity available after packaging, but store only a scrypt hash
 // in the project. Railway variables can still explicitly override this packaged credential.
 function loadBundledAdminAuth(){
@@ -4182,6 +4182,7 @@ async function nextSiteOrderId(){
 }
 let PUBLIC_ORDER_COUNTER_CACHE={at:0,value:0,initialized:false};
 let PUBLIC_ORDER_COUNTER_INIT_PROMISE=null;
+let USER_ORDER_COUNTER_REPAIR_RUNNING=false;
 const PUBLIC_ORDER_COUNTER_CACHE_MS=15000;
 const PUBLIC_ORDER_COUNTER_PATH='config/counters/siteOrderSequenceR272';
 const PUBLIC_ORDER_COUNTER_META_PATH='config/counters/siteOrderSequenceR272Meta';
@@ -6429,6 +6430,10 @@ async function priceGuardProviderRates(pid,opts={}){
       byId.catalogComplete=providerCatalogLooksComplete(raw,byId);c.byId=byId;c.at=Date.now();c.lastError='';
     })().catch(error=>{c.lastError=String(error?.message||error);throw error;}).finally(()=>{c.inflight=null;});
   }
+  // Customer order requests never wait for a full supplier catalog download. If the
+  // central scheduled catalog is stale, start/share one refresh and fail closed quickly;
+  // no wallet reservation or provider ADD is made until a verified catalog is available.
+  if(opts.wait===false)return null;
   try{await c.inflight;}
   catch(e){PRICE_GUARD_STATUS.lastError=(pid+': '+String(e.message||e)).slice(0,200);if(opts.force)return null;}
   // A forced order check may use the in-flight request started by another request, but it
@@ -6571,8 +6576,8 @@ async function guardServicePrice(svc){
   try{
     const cfg=await priceGuardConfig();
     const rowMarkupPct=serviceMarkupPct(svc,cfg.pct);
-    const rates=await priceGuardProviderRates(pid,{force:true});
-    if(!rates)return transientProviderCheckFailure(svc,'provider_catalog_unverified');
+    const rates=await priceGuardProviderRates(pid,{force:false,wait:false});
+    if(!rates)return transientProviderCheckFailure(svc,'provider_catalog_refresh_pending');
     if(!rates.has(sid))return transientProviderCheckFailure(svc,'not_found_in_live_supplier_catalog');
     const live=rates.get(sid);
     if(live===null||live===undefined||!Number.isFinite(Number(live)))return transientProviderCheckFailure(svc,'live_provider_price_unverified');
@@ -6840,7 +6845,7 @@ async function runProviderPriceSync(options={}){
     const providerIds=[...rowsByProvider.keys()];
     if(!providerIds.length){result.ok=false;result.providerErrors.push('لا توجد خدمات مرتبطة بمزود وسعر تكلفة محفوظ');}
     const pct=cleanGlobalPricing(cfg).markupPct;
-    const allPatches={},availabilitySnapshots={},pendingProviderCandidates=[];
+    const allPatches={},availabilitySnapshots={},pendingProviderCandidates=[],providerRateCacheUpdates=new Map();
     // Manual admin refresh also repairs legacy provider/free rows imported into a section
     // before the All-visibility rule existed. Keep the section membership, add All visibility,
     // and never unhide rows intentionally hidden by an administrator.
@@ -6870,6 +6875,10 @@ async function runProviderPriceSync(options={}){
         result.providerArabicNamesUpdated=(Number(result.providerArabicNamesUpdated)||0)+Number(descriptionPersist.arabicNamesApplied||0);
         const byId=new Map();for(const r of raw){const id=String(r?.service??r?.service_id??r?.serviceId??r?.id??r?.serviceID??'').trim();if(id)byId.set(id,r)}
         const catalogComplete=providerCatalogLooksComplete(raw,byId);
+        const verifiedRates=new Map();
+        for(const [providerServiceId,providerRow] of byId)verifiedRates.set(providerServiceId,providerServiceRate(providerRow));
+        verifiedRates.catalogComplete=catalogComplete;
+        providerRateCacheUpdates.set(pid,verifiedRates);
         if(!catalogComplete)result.providerErrors.push(pid+': كتالوج المزود غير مكتمل؛ لن تُخفى أي خدمة غائبة');
         let pUpdated=0,pMetadata=0,pRemoved=0;
         const providerRows=rowsByProvider.get(pid)||[];
@@ -7084,6 +7093,17 @@ async function runProviderPriceSync(options={}){
     const st=readJSON('settings.json',{});st.pricing=cfg;writeJSON('settings.json',st);
     try{const pricingPath=LOCAL_DATABASE_PRIMARY?'pricing/settings':'config/pricing';await firebaseWriteJson(pricingPath,cfg,9000);const savedPricing=await firebaseGetJson(pricingPath,7000);if(!savedPricing||String(savedPricing.lastAttemptAt||'')!==String(cfg.lastAttemptAt||''))throw new Error('لم يتأكد حفظ نتيجة مزامنة الأسعار في قاعدة البيانات');}
     catch(persistPricingError){result.ok=false;result.providerErrors.push('تعذر حفظ حالة مزامنة الأسعار في قاعدة البيانات: '+String(persistPricingError.message||persistPricingError).slice(0,130));cfg.lastError=result.providerErrors.join(' | ').slice(0,700);}
+    // Make the just-committed provider snapshots available to order guards. This is
+    // published only after the catalog rows and pricing revision have been durably saved.
+    if(result.ok===true&&result.providerErrors.length===0){
+      for(const [pid,rates] of providerRateCacheUpdates){
+        const previous=PRICE_GUARD_CACHE.get(pid)||{};
+        PRICE_GUARD_CACHE.set(pid,{...previous,at:Date.now(),byId:rates,inflight:null,lastError:'',flightStartedAt:0});
+      }
+      PRICE_GUARD_STATUS.lastWatchAt=nowISO();
+      PRICE_GUARD_STATUS.lastWatchUpdated=Number(result.pricesChanged||0);
+      PRICE_GUARD_STATUS.lastError='';
+    }
     result.importPolicy='auto-import-only-when-provider-category-is-explicitly-mapped-to-an-active-site-section';result.safetyPolicy='Every minute, synchronize approved services and prices using the saved global markup. A new supplier service is automatically imported only when its supplier category is mapped to one unambiguous active site section; unmatched/ambiguous services remain pending review. After two complete supplier catalogs miss a service at least one minute apart, the service is hidden/disabled for new orders while its row and historical orders are preserved.';result.pricing=cfg;return result;
   }catch(e){result.ok=false;result.providerErrors.push(String(e.message||e).slice(0,180));const st=readJSON('settings.json',{});const p=cleanGlobalPricing(st.pricing||{});p.lastAttemptAt=nowISO();p.lastError=result.providerErrors.join(' | ').slice(0,700);st.pricing=p;writeJSON('settings.json',st);try{await firebaseWriteJson(LOCAL_DATABASE_PRIMARY?'pricing/settings':'config/pricing',p,7000)}catch(persistError){result.providerErrors.push('تعذر حفظ فشل المزامنة: '+String(persistError.message||persistError).slice(0,100));}return result;
   }finally{GLOBAL_PRICE_SYNC_RUNNING=false}
@@ -8731,7 +8751,8 @@ function issueMathCaptcha(req){
 function consumeMathCaptcha(req,b){
   const id=String(b?.captchaId||''),answer=String(b?.captchaAnswer??'').trim(),now=Date.now();
   for(const [k,expires] of NETLIFY_CAPTCHA_CONSUMED)if(expires<now)NETLIFY_CAPTCHA_CONSUMED.delete(k);
-  if(!id||id.length>4096)return 'انتهى سؤال التحقق؛ حدّث السؤال وحاول مجدداً.';
+  if(!id)return requestHasSameOrigin(req)?'':'رفض التحقق لطلب لم يصدر من الموقع الرسمي.';
+  if(id.length>4096)return 'انتهى سؤال التحقق؛ حدّث السؤال وحاول مجدداً.';
   let payload;
   try{const raw=Buffer.from(id,'base64url');if(raw.length<29)throw new Error('short');const iv=raw.subarray(0,12),tag=raw.subarray(12,28),enc=raw.subarray(28);const d=crypto.createDecipheriv('aes-256-gcm',netlifyCaptchaKey(),iv);d.setAuthTag(tag);payload=JSON.parse(Buffer.concat([d.update(enc),d.final()]).toString('utf8'));}catch(_){return 'انتهى سؤال التحقق؛ حدّث السؤال وحاول مجدداً.';}
   if(!payload||!Number.isFinite(Number(payload.expiresAt))||Number(payload.expiresAt)<now)return 'انتهى سؤال التحقق؛ حدّث السؤال وحاول مجدداً.';
@@ -13410,6 +13431,7 @@ async function routeAPI(req,res,urlObj){
     return json(res,410,{ok:false,verificationRequired:false,error:'تم إلغاء التحقق من البريد عند التسجيل؛ أعد إرسال نموذج التسجيل لإنشاء الحساب مباشرة.'});
   }
   if(p==='/api/auth' && req.method==='POST'){
+    if(!requestHasSameOrigin(req))return json(res,403,{ok:false,error:'رفض تسجيل الدخول بسبب اختلاف مصدر الطلب؛ أعد فتح الموقع الرسمي.'});
     const wait=rateLimit(req,'auth'); if(wait) return json(res,429,{ok:false,error:'محاولات كثيرة، أعد المحاولة بعد '+wait+' ثانية'},{'Retry-After':String(wait)});
     const b=await bodyJSON(req);const captchaError=consumeMathCaptcha(req,b);if(captchaError)return json(res,422,{ok:false,error:captchaError,captchaFailed:true});
     const u=String(b.username||'').trim(),pw=String(b.password||'');
@@ -13748,15 +13770,19 @@ async function routeAPI(req,res,urlObj){
     let snapshot=cachedOrdersForUser(username);
     try{
       const needsScan=snapshot.orders.some(row=>!validPublicOrderNo(row?.publicOrderNo||row?.publicOrderNumber));
-      await ensurePublicOrderCounter({forceScan:needsScan});
-      if(needsScan)snapshot=cachedOrdersForUser(username);
+      if(needsScan&&!USER_ORDER_COUNTER_REPAIR_RUNNING){
+        USER_ORDER_COUNTER_REPAIR_RUNNING=true;
+        setImmediate(()=>ensurePublicOrderCounter({forceScan:true}).catch(error=>console.warn('[ORDER_NUMBER_BACKGROUND_REPAIR]',String(error?.message||error).slice(0,140))).finally(()=>{USER_ORDER_COUNTER_REPAIR_RUNNING=false;}));
+      }
     }catch(sequenceError){warning='تعذر تحديث أرقام الطلبات حالياً؛ نحتفظ بالسجلات كما هي ونحاول مجدداً. '+String(sequenceError.message||sequenceError).slice(0,100);}
     const syncState=USER_ORDER_REMOTE_SYNC.get(username.toLowerCase())||{lastAt:0,lastError:''};
     const shouldSync=!LOCAL_DATABASE_PRIMARY&&(!syncState.lastAt||Date.now()-syncState.lastAt>=USER_ORDER_REMOTE_SYNC_TTL_MS);
     let syncPromise=null;
     if(shouldSync){syncPromise=syncUserOrdersFromSQLite(username).catch(error=>{warning='تعذر تحديث نسخة الطلبات من المصدر البعيد حالياً؛ عُرضت آخر نسخة محفوظة. '+String(error?.message||error).slice(0,90);return {ok:false,error:String(error?.message||error)};});syncPending=true;}
     // Read the locally hydrated Firebase cache; do not re-query the cloud on every customer page open.
-    if(!LOCAL_DATABASE_PRIMARY&&!snapshot.orders.length&&syncPromise){await Promise.race([syncPromise,new Promise(resolve=>setTimeout(resolve,1800))]);snapshot=cachedOrdersForUser(username);}
+    // Remote reconciliation is deliberately background-only. The user gets the
+    // already-hydrated server cache now; the next light poll picks up newly synced rows.
+    
     const state=USER_ORDER_REMOTE_SYNC.get(username.toLowerCase());
     if(!LOCAL_DATABASE_PRIMARY&&state?.lastError&&!warning)warning='تعذر تحديث المصدر البعيد في آخر محاولة؛ نحتفظ بالسجل المحفوظ ونعيد المحاولة تلقائياً.';
     const byId=new Map();
@@ -13881,18 +13907,7 @@ async function routeAPI(req,res,urlObj){
       try{savedExisting=await persistOrderToSQLite(existing)}catch(_){return json(res,503,{ok:false,uncertain:true,error:'عُثر على الطلب السابق محلياً لكن لم أستطع تأكيد حفظه في SQLite. لم يُرسل طلب جديد.'});}
       if(existing.billingMode!=='admin-test'){try{await finalizeProviderOrderAccounting(username,localId,Number(existing.total??Number(existing.chargeUsd||0)*FIXED_RATE),existing.createdAt)}catch(e){console.warn('idempotent order accounting reconciliation:',String(e.message||e).slice(0,100));}}
       let currentExisting={...existing,_firebaseKey:savedExisting.key};
-      if(currentExisting.providerStatusConfirmed!==true){
-        try{
-          await ensureProviderRuntime(String(existing.providerId||providerId));
-          const existingProv=getProviderById(String(existing.providerId||providerId),{allowSingleFallback:false}).prov;
-          const checked=await checkAndSyncProviderOrderStatus(currentExisting,existingProv,{attempts:2,timeoutMs:4500});
-          currentExisting={...currentExisting,...checked.order};
-          if(!checked.ok)appendJsonLedger('provider_failures.json',{stage:'idempotent_initial_status_check',uncertain:true,user:username,providerId:String(existing.providerId||providerId),providerOrderId:String(existing.providerOrderId),siteOrderId:existingSiteId,error:String(checked.error||'status-unconfirmed').slice(0,160),createdAt:nowISO()});
-        }catch(statusError){
-          currentExisting=await persistProviderStatusRetryState(currentExisting,statusError.message||statusError);
-          appendJsonLedger('provider_failures.json',{stage:'idempotent_initial_status_check',uncertain:true,user:username,providerId:String(existing.providerId||providerId),providerOrderId:String(existing.providerOrderId),siteOrderId:existingSiteId,error:String(statusError.message||statusError).slice(0,160),createdAt:nowISO()});
-        }
-      }
+      if(currentExisting.providerStatusConfirmed!==true)setImmediate(()=>scheduleUserProviderStatusRefresh(username,[currentExisting]));
       return json(res,200,{ok:true,idempotent:true,billingMode:String(currentExisting.billingMode||'user'),siteOrderId:existingSiteId,publicOrderNo:String(currentExisting.publicOrderNo||''),siteServiceId:String(currentExisting.siteServiceId||currentExisting.serviceId||''),serviceId:String(currentExisting.siteServiceId||currentExisting.serviceId||''),providerOrderId:String(currentExisting.providerOrderId),serviceName:String(currentExisting.serviceName||'خدمة'),quantity:Number(currentExisting.quantity||0),totalIQD:Number(currentExisting.totalIQD??currentExisting.total??0),balanceBeforeIQD:nullableFiniteNumber(currentExisting.balanceBeforeIQD),balanceAfterIQD:nullableFiniteNumber(currentExisting.balanceAfterIQD),status:String(currentExisting.status||'pending'),providerStatus:String(currentExisting.providerStatus||''),providerStatusConfirmed:currentExisting.providerStatusConfirmed===true,lastCheckedAt:currentExisting.lastCheckedAt||null,remains:currentExisting.remains??null,createdAt:currentExisting.createdAt||new Date().toISOString()});
     }
     const canonicalService=await authoritativeWebsiteService(providerId,requestedProviderServiceId||legacyServiceId,firebaseServiceKey||requestedSiteServiceId);
@@ -13900,7 +13915,7 @@ async function routeAPI(req,res,urlObj){
     if(!svc)return json(res,409,{ok:false,error:'لم أستطع التحقق من الخدمة وربطها بالمزوّد من سجل صدى العراق الموثوق. أعد فحص الخدمة من لوحة الإدارة؛ لم يُخصم أي رصيد ولم يُرسل طلب.',stage:'service_lookup',siteServiceId:requestedSiteServiceId||firebaseServiceKey||null});
     providerId=String(svc.providerId||'').trim();
     if(!providerId)return json(res,409,{ok:false,error:'الخدمة غير مرتبطة بمزوّد صالح في السجل الداخلي؛ لم يُخصم أي رصيد ولم يُرسل طلب.',stage:'provider_lookup'});
-    if(svc.providerAvailable===false||String(svc.availabilityStatus||'').toLowerCase()==='unavailable')return json(res,409,{ok:false,error:'هذه الخدمة غير متاحة حالياً أو لم نتمكن من التحقق من سعرها. لم يُخصم أي رصيد.',stage:'provider_service_unavailable',siteServiceId:String(svc.siteServiceId||'')});
+    if(svc.providerAvailable===false||String(svc.availabilityStatus||'').toLowerCase()==='unavailable'){const pending=String(svc.providerAvailabilityReason||'')==='provider_catalog_refresh_pending';return json(res,409,{ok:false,error:pending?'يتم تحديث قائمة وأسعار المزود على الخادم الآن. لم يُخصم أي رصيد ولم يُرسل الطلب؛ أعد المحاولة بعد لحظات.':'هذه الخدمة غير متاحة حالياً أو لم نتمكن من التحقق من سعرها. لم يُخصم أي رصيد.',stage:pending?'provider_price_refresh_pending':'provider_service_unavailable',retryAfterSeconds:pending?5:undefined,siteServiceId:String(svc.siteServiceId||'')});}
     const siteServiceId=String(svc.siteServiceId||requestedSiteServiceId||svc.fbKey||firebaseServiceKey||(!requestedProviderServiceId?legacyServiceId:'')).trim();
     const providerServiceId=String(svc.providerServiceId||requestedProviderServiceId||legacyServiceId||'').trim();
     if(!/^\d{4,9}$/.test(siteServiceId))return json(res,409,{ok:false,error:'معرّف الخدمة الداخلي في صدى العراق غير صالح. يجب أن يكون من 4 إلى 9 أرقام؛ لم يُخصم أي رصيد ولم يُرسل طلب.',stage:'site_service_id'});
@@ -14089,7 +14104,7 @@ async function routeAPI(req,res,urlObj){
         const memberProfile=verifiedUser?.user||localUser||{};
         const receiptBalanceBeforeIQD=isAdminSession?null:(chargeIqd>0?Number(before):Number(verifiedUser?.user?.balance??localUser.balance??0));
         const receiptBalanceAfterIQD=isAdminSession?null:(chargeIqd>0?Number(after):Number(verifiedUser?.user?.balance??localUser.balance??0));
-        let ord={id:siteOrderId,localId:siteOrderId,providerAttemptState:'accepted',pendingProviderAttempt:false,publicOrderNo,providerTrackingToken,user:username,userName:String(memberProfile.fullName||memberProfile.displayName||memberProfile.name||memberProfile.userName||memberProfile.username||username),memberId:String(memberProfile.id||memberProfile.userId||memberProfile.user_id||memberProfile.uid||memberProfile.firebaseUid||memberProfile.authUid||username),orderSource:'app',origin:'app',providerId,providerName:prov.name||providerId,providerOrderId,serviceId:siteServiceId,siteServiceId,providerServiceId,serviceName:String(svc.name||'خدمة'),serviceApp:platformFields.serviceApp,image:orderImage,serviceImage:orderServiceImage||orderImage,categoryImage:orderCategoryImage||'',platformIcon:platformFields.platformIcon,category:String(groups[0]||svc.category||''),link,quantity,unitSellingUsd:serviceRate,discountPct:userDiscount,chargeUsd,sellingPriceUsd:chargeUsd,providerRateUsd,providerCostUsd,providerCostIQD:Number((providerCostUsd*FIXED_RATE).toFixed(4)),grossProfitUsd,grossProfitIQD:Number((grossProfitUsd*FIXED_RATE).toFixed(4)),markupPct:FIXED_PROVIDER_MARKUP_PCT,actualMarkupPct,profitMarginPct,total:chargeIqd,totalIQD:chargeIqd,balanceBeforeIQD:receiptBalanceBeforeIQD,balanceAfterIQD:receiptBalanceAfterIQD,status:'pending',billingMode:isAdminSession?'admin-test':'user',free:!!svc.free||chargeUsd<=0,serviceKind:isAdminFreeService?'admin_funded_free':'provider_catalog',adminFreeService:!!isAdminFreeService,adminFreeServiceKey:isAdminFreeService?String(svc.adminFreeServiceKey||svc.fbKey||''):'',providerRaw:safeProviderResponse(d),createdAt}; appendJsonLedger('orders.json',ord);
+        let ord={id:siteOrderId,localId:siteOrderId,providerAttemptState:'accepted',pendingProviderAttempt:false,publicOrderNo,providerTrackingToken,user:username,userName:String(memberProfile.fullName||memberProfile.displayName||memberProfile.name||memberProfile.userName||memberProfile.username||username),memberId:String(memberProfile.id||memberProfile.userId||memberProfile.user_id||memberProfile.uid||memberProfile.firebaseUid||memberProfile.authUid||username),orderSource:'app',origin:'app',providerId,providerName:prov.name||providerId,providerOrderId,serviceId:siteServiceId,siteServiceId,providerServiceId,serviceName:String(svc.name||'خدمة'),serviceApp:platformFields.serviceApp,image:orderImage,serviceImage:orderServiceImage||orderImage,categoryImage:orderCategoryImage||'',platformIcon:platformFields.platformIcon,category:String(groups[0]||svc.category||''),link,quantity,unitSellingUsd:serviceRate,discountPct:userDiscount,chargeUsd,sellingPriceUsd:chargeUsd,providerRateUsd,providerCostUsd,providerCostIQD:Number((providerCostUsd*FIXED_RATE).toFixed(4)),grossProfitUsd,grossProfitIQD:Number((grossProfitUsd*FIXED_RATE).toFixed(4)),markupPct:FIXED_PROVIDER_MARKUP_PCT,actualMarkupPct,profitMarginPct,total:chargeIqd,totalIQD:chargeIqd,balanceBeforeIQD:receiptBalanceBeforeIQD,balanceAfterIQD:receiptBalanceAfterIQD,status:'pending',statusSyncState:'queued',providerStatusConfirmed:false,billingMode:isAdminSession?'admin-test':'user',free:!!svc.free||chargeUsd<=0,serviceKind:isAdminFreeService?'admin_funded_free':'provider_catalog',adminFreeService:!!isAdminFreeService,adminFreeServiceKey:isAdminFreeService?String(svc.adminFreeServiceKey||svc.fbKey||''):'',providerRaw:safeProviderResponse(d),createdAt}; appendJsonLedger('orders.json',ord);
         let orderPersist;
         try{orderPersist=await persistOrderToSQLite(ord);}catch(saveError){
           appendJsonLedger('provider_failures.json',{stage:'firebase_order_persist_after_provider_accept',uncertain:true,providerAccepted:true,user:username,providerId,siteServiceId,providerServiceId,localId,providerOrderId,error:String(saveError.message||saveError).slice(0,180),createdAt:nowISO()});
@@ -14099,13 +14114,11 @@ async function routeAPI(req,res,urlObj){
           try{persistOrdersInCache([fallback],'accepted-order-persistence-fallback',{updateExistingLedger:true});}catch(_){}
           return {ok:true,order:fallback,providerTrackingToken,persistenceWarning:true,initialStatusChecked:false,initialStatusError:'تعذر تحديث تفاصيل الفاتورة الكاملة، لكن رقم قبول المزود محفوظ في قاعدة البيانات.'};
         }
-        // Query the supplier immediately after the durable SQLite save. If the supplier
-        // does not return a recognised status, persist a retry marker and never fake a final state.
-        ord={...ord,statusSyncState:'awaiting_initial_provider_check',providerStatusConfirmed:false,_firebaseKey:orderPersist?.key||''};
-        const initialStatus=await checkAndSyncProviderOrderStatus(ord,prov,{attempts:2,timeoutMs:3500,providerResponse:d});
-        ord={...ord,...initialStatus.order};
-        if(!initialStatus.ok)appendJsonLedger('provider_failures.json',{stage:'initial_provider_status_check',uncertain:true,user:username,providerId,siteServiceId,providerServiceId,localId,providerOrderId,error:String(initialStatus.error||'status-unconfirmed').slice(0,160),createdAt:nowISO()});
-        return {ok:true,order:ord,providerTrackingToken,initialStatusChecked:ord.initialStatusChecked===true,initialStatusError:ord.initialStatusError||''};
+        // The supplier has accepted the ADD and the order is durable. Return the receipt
+        // immediately; status verification is queued on the server and updates the next view.
+        ord={...ord,statusSyncState:'queued',providerStatusConfirmed:false,_firebaseKey:orderPersist?.key||''};
+        setImmediate(()=>scheduleUserProviderStatusRefresh(username,[ord]));
+        return {ok:true,order:ord,providerTrackingToken,providerStatusQueued:true,initialStatusChecked:false};
       }catch(e){
         if(providerAcceptedOrderId&&providerAcceptedSnapshot){
           // Provider acceptance is final for this idempotency key. Never turn a later local
@@ -15445,14 +15458,11 @@ const server=http.createServer(async (req,res)=>{
       const readinessStatus=!SADA_DATABASE_READY?'database_warming':(catalogReady?'ready':'catalog_warming');
       return json(res,appReady?200:503,{ok:appReady,status:readinessStatus,databaseReady:SADA_DATABASE_READY,catalogReady,catalogWarmupReady:SADA_CATALOG_READY,catalogError:SADA_CATALOG_READY_ERROR,databaseError:SADA_DATABASE_ERROR,sessionSecretSource:SESSION_SECRET_SOURCE,version:APP_VERSION,buildId:BUILD_ID,uptimeSeconds:Math.floor(process.uptime()),orderArchiveReady:ORDER_CACHE.isReady(),persistentStorageConfigured:isStructuredDataPersistent(),storageMode:PG_STORE?(DATA_IS_PERSISTENT?'postgres-primary+sqlite-cache+volume':'postgres-primary+sqlite-cache'):FIREBASE_MIRROR?(DATA_IS_PERSISTENT?'firebase-cloud+sqlite-hot-cache+volume':'firebase-cloud+release-local-sqlite-cache'):DATA_STORAGE_MODE,storageWarning:PG_STORE?'PostgreSQL هو مصدر البيانات الدائم؛ SQLite كاش قراءة محلي قابل لإعادة البناء.':FIREBASE_MIRROR?'البيانات المنظمة محفوظة في Firebase وتُحمّل إلى SQLite محلياً عند التشغيل. ملفات الصور والوسائط المرفوعة تبقى ملفات منفصلة؛ احتفظ بنسخة تيليجرام أو اربط مساحة ملفات دائمة.':(DATA_IS_PERSISTENT?'':'لا يوجد مخزن دائم مؤكد؛ اربط Railway Volume قبل استخدام SQLite مستقلة.'),databaseMode:PG_STORE?'postgres-primary+sqlite-cache':(FIREBASE_MIRROR?'firebase-primary-with-sqlite-hot-cache':'sqlite-local-primary'),postgres:PG_STORE?PG_STORE.status():PG_STARTUP_STATUS,firebaseMirror:FIREBASE_MIRROR?.status?.()||FIREBASE_MIRROR_STARTUP_STATUS,localDatabase:LOCAL_DB?{ready:true,engine:'sqlite',revision:Number(LOCAL_DB.revision?.()||0)}:null,memory:{rssMB:Number((mem.rss/1048576).toFixed(1)),heapUsedMB:Number((mem.heapUsed/1048576).toFixed(1))},checkedAt:nowISO()});
     }
-    // Do not send the SPA shell while the server is still hydrating its database or
-    // building the customer catalog. The browser never sees an empty category list
-    // and never becomes the first visitor to build the catalog.
+    // Authentication only needs the durable users database. The catalog is warmed
+    // by the server and its APIs remain gated until ready; do not hold the login shell
+    // hostage to a slow supplier catalog during sign-in or account creation.
     const appShellDocument=req.method==='GET'&&(u.pathname==='/'||u.pathname==='/index.html');
-    if(appShellDocument){
-      if(!SADA_DATABASE_READY&&!await waitForSadaDatabase(SADA_DATABASE_WAIT_TIMEOUT_MS))return sendAppShellReadinessRetry(res,'database');
-      if(process.env.SADA_NETLIFY_FUNCTION!=='true'&&!SADA_CATALOG_READY&&!await waitForSadaCatalog(SADA_CATALOG_WAIT_TIMEOUT_MS))return sendAppShellReadinessRetry(res,'catalog');
-    }
+    if(appShellDocument&&!SADA_DATABASE_READY&&!await waitForSadaDatabase(SADA_DATABASE_WAIT_TIMEOUT_MS))return sendAppShellReadinessRetry(res,'database');
     res._acceptEncoding=String(req.headers['accept-encoding']||'');
     // Never compress authentication/session or Telegram secret-management responses.
     res._allowJsonCompression=!(/^\/api\/auth(?:\/|$)/i.test(u.pathname)||/^\/api\/admin\/telegram(?:\/|$)/i.test(u.pathname));
@@ -15466,7 +15476,7 @@ const server=http.createServer(async (req,res)=>{
         if(!ready)return json(res,503,{ok:false,code:'db_warming',error:'قاعدة البيانات قيد التجهيز، أعد المحاولة بعد لحظات.',retryAfterSeconds:3,buildId:BUILD_ID});
       }
       const catalogApi=/^\/api\/(?:catalog(?:\/|$)|admin\/catalog(?:\/|$))/.test(u.pathname);
-      const authNeedsPreparedCatalog=(req.method==='GET'&&u.pathname==='/api/auth/captcha')||(req.method==='POST'&&['/api/auth','/api/auth/google'].includes(u.pathname));
+      const authNeedsPreparedCatalog=false; // Authentication requires the durable users database, not the provider service catalog.
       const internalWarmup=isInternalCatalogWarmupRequest(req);
       if((catalogApi||authNeedsPreparedCatalog)&&!internalWarmup&&!SADA_CATALOG_READY&&process.env.SADA_NETLIFY_FUNCTION!=='true'){
         const ready=await waitForSadaCatalog(SADA_CATALOG_WAIT_TIMEOUT_MS);
